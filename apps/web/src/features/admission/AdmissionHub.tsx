@@ -12,6 +12,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarDays, CheckCircle2, ClipboardCheck, ExternalLink, Loader2, Play, Send, Target, XCircle } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { bnDigits, daysUntil } from '../dibashala/sscPlan'
+import { friendlyError } from '../../lib/i18n'
+import { Skeleton } from '../../components/Skeleton'
 import { SUBJECT, answersKey, checkEligibility, clock, gpaMarks, guessValue, parseGpa, percent, type GpaRule, type MockResult } from './logic'
 import { ReviewQueue } from './ReviewQueue'
 import '../dibashala/dibashala.css'
@@ -37,7 +39,7 @@ function rpcError(e: { message?: string } | null, bn: boolean): string {
   if (m.includes('not_enough_questions')) return bn ? 'এই পরীক্ষার জন্য এখনো যথেষ্ট প্রশ্ন নেই।' : 'Not enough questions for this exam yet.'
   if (m.includes('no MCQ')) return bn ? 'এই পরীক্ষায় এমসিকিউ নেই (শুধু লিখিত)।' : 'This exam has no MCQ section (written only).'
   if (m.includes('sign in')) return bn ? 'সাইন ইন করো।' : 'Please sign in.'
-  return bn ? 'সংযোগে সমস্যা — আবার চেষ্টা করো।' : 'Connection problem — please try again.'
+  return friendlyError(e, bn)
 }
 
 export default function AdmissionHub(props: Props) {
@@ -88,7 +90,7 @@ export default function AdmissionHub(props: Props) {
           </button>))}
       </div>
       {error && <p className="dib-error">{error}</p>}
-      {!exams && !error && <p className="ai-hint">{props.online ? (bn ? 'লোড হচ্ছে…' : 'Loading…') : (bn ? 'ভর্তি তথ্য দেখতে অনলাইনে আসো।' : 'Go online to load admission info.')}</p>}
+      {!exams && !error && (props.online ? <Skeleton lines={4} card label={bn ? 'লোড হচ্ছে' : 'Loading'} /> : <p className="ai-hint">{bn ? 'ভর্তি তথ্য দেখতে অনলাইনে এসো।' : 'Go online to load admission info.'}</p>)}
       {exams && tab === 'exams' && <ExamsTab bn={bn} exams={exams} />}
       {exams && tab === 'mock' && <MockTab bn={bn} exams={exams} {...props} />}
       {tab === 'progress' && <ProgressTab bn={bn} exams={exams ?? []} {...props} />}
@@ -122,7 +124,7 @@ function ExamsTab({ bn, exams }: { bn: boolean; exams: Exam[] }) {
             <article key={x.code} className="dib-card static" data-testid={`adm-exam-${x.code}`}>
               <b>{bn ? x.name_bn : x.name_en}</b>
               <small>{x.fact_status === 'official'
-                ? (bn ? `${x.session} — অফিসিয়াল সার্কুলার` : `${x.session} — official circular`)
+                ? (bn ? `${bnDigits(x.session)} — অফিসিয়াল সার্কুলার` : `${x.session} — official circular`)
                 : (bn ? 'গত বছরের নিয়ম — নতুন সার্কুলার এখনো আসেনি' : "Last cycle's rules — new circular not out yet")}</small>
               <span className="adm-when">
                 {x.exam_date
@@ -296,7 +298,7 @@ function ProgressTab({ bn, exams, userId, online, onSignIn }: { bn: boolean; exa
   }, [userId, online, bn])
   if (!userId) return <button className="dib-mic big" onClick={onSignIn}>{bn ? 'অগ্রগতি দেখতে সাইন ইন করো' : 'Sign in to see your progress'}</button>
   if (error) return <p className="dib-error">{error}</p>
-  if (!stats) return <p className="ai-hint">{bn ? 'লোড হচ্ছে…' : 'Loading…'}</p>
+  if (!stats) return <Skeleton lines={4} label={bn ? 'লোড হচ্ছে' : 'Loading'} />
   if (stats.exams.length === 0) return <p className="ai-hint">{bn ? 'এখনো কোনো মক দাওনি। মক টেস্ট ট্যাব থেকে শুরু করো।' : 'No mocks yet. Start one from the Mock test tab.'}</p>
   const name = (c: string) => { const x = exams.find(e => e.code === c); return x ? (bn ? x.name_bn : x.name_en) : c }
   const weakest = [...stats.subjects].filter(s => s.accuracy_pct !== null).sort((a, b) => (a.accuracy_pct ?? 0) - (b.accuracy_pct ?? 0))[0]

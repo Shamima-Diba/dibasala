@@ -78,7 +78,7 @@ jobs:
           done
           CODE=${{ github.run_number }}
           sed -i "s/versionCode 1/versionCode $CODE/" android/app/build.gradle
-          sed -i "s/versionName \"1.0\"/versionName \"0.2.$CODE\"/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"1.0.$CODE\"/" android/app/build.gradle
       - name: Debug APK
         working-directory: apps/web/android
         run: ./gradlew --no-daemon assembleDebug

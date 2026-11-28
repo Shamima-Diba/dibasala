@@ -1,9 +1,12 @@
-# Deployment Plan: Vercel/Netlify + Supabase
+# Deployment Plan: Vercel + Supabase
+
+> **হালনাগাদ (২৯ নভেম্বর ২০২৬):** `source-repos/` ও `MANIFEST.txt` রিলিজ ১.০-এ রিপো থেকে সরানো হয়েছে (শুধু রেফারেন্স ছিল, কখনো বিল্ড হয়নি)। এগুলো git history-তে আগের কমিটগুলোতে আছে। নিচের লেখা ঐতিহাসিক রেকর্ড।
+
 
 ## সিদ্ধান্তের ক্রম
 
-1. একটি Git repository-তে এই starter আনুন; চারটি `source-repos/` শুধু audit reference হিসেবে রাখুন। পরে archive দরকার না হলে source snapshots আলাদা private archive-এ সরিয়ে production repo ছোট করা যাবে।
-2. `apps/web`-কে frontend root directory করুন। Vercel বা Netlify—একটি provider নির্বাচন করুন।
+1. Git repository: https://github.com/Shamima-Diba/dibasala (source snapshots সরানো হয়েছে; git history-তে আছে)।
+2. `apps/web`-কে frontend root directory করুন। Provider: Vercel (`apps/web/vercel.json`)।
 3. প্রথমে আলাদা **development Supabase project** তৈরি/নির্বাচন করুন। production project-এ সরাসরি migration নয়।
 4. Supabase CLI/local stack-এ migration apply ও RLS tests চালান; schema diff review করুন।
 5. Frontend build environment-এ শুধু `VITE_SUPABASE_URL` এবং `VITE_SUPABASE_PUBLISHABLE_KEY` দিন।
@@ -15,7 +18,7 @@
 ## Build configuration
 
 - Vercel config: `apps/web/vercel.json` (SPA route fallback)।
-- Netlify config: `apps/web/public/_redirects` (SPA route fallback)।
+- Netlify config (`_redirects`) রিলিজ ১.০-এ সরানো হয়েছে; শুধু Vercel ব্যবহৃত হয়।
 - Build command: `npm run build` (dependency install ও lockfile যোগ করার পর)।
 - Output directory: `dist`.
 - Root directory: `apps/web`.

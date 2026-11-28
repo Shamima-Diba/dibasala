@@ -95,7 +95,5 @@ export function todaysFocus(items: BlueprintItem[], now: Date, perDay = 2): Blue
   return picked
 }
 
-/** Bangla digits for display. */
-export function bnDigits(n: number | string): string {
-  return String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[Number(d)])
-}
+/** Re-exported from the shared i18n module (single implementation). */
+export { bnDigits } from '../../lib/i18n'

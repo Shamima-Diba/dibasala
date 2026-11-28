@@ -1,5 +1,8 @@
 # চারটি Source Repository: Evidence-based Audit ও Merge Decision
 
+> **হালনাগাদ (২৯ নভেম্বর ২০২৬):** `source-repos/` ও `MANIFEST.txt` রিলিজ ১.০-এ রিপো থেকে সরানো হয়েছে (শুধু রেফারেন্স ছিল, কখনো বিল্ড হয়নি)। এগুলো git history-তে আগের কমিটগুলোতে আছে। নিচের লেখা ঐতিহাসিক রেকর্ড।
+
+
 **Audit scope:** `Gemini_4_Repo_All.zip` থেকে সংরক্ষিত চারটি source snapshot; ZIP-এর ফাইল/কোডের static inspection, manifest/hash তুলনা, এবং পরিচিত ঝুঁকিপূর্ণ pattern search। এটি live GitHub history, live API, Supabase database, deploy বা runtime security test নয়।
 
 ## 1. সিদ্ধান্ত
