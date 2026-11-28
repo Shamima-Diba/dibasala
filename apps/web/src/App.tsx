@@ -1,10 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { supabase } from './lib/supabase'
+import { askAiTutor } from './lib/aiTutor'
+import { getBundle, listBundles, refreshStaleBundles, type StoredBundle } from './lib/bundles'
+import { enqueue, flushOutbox, listOutbox, subscribe as subscribeOutbox, uuid } from './lib/outbox'
+import { Markdown } from './lib/markdown'
+import { useOnline } from './lib/useOnline'
+import { OfflineCenter } from './components/OfflineCenter'
+import { ReviewSession } from './components/ReviewSession'
+import { CurriculumMap } from './components/CurriculumMap'
+import { PwaPrompts } from './components/PwaPrompts'
 import {
   Activity, ArrowDownToLine, ArrowRight, Bell, BookOpen, Bookmark,
-  Bot, CheckCircle2, Clock3, Compass, GraduationCap, Home, Languages,
-  Menu, Moon, Play, Search, Sparkles, Sun, Target, TrendingUp, Trophy,
+  Bot, Brain, CheckCircle2, Clock3, Compass, GraduationCap, Home, Languages,
+  Map as MapIcon, Menu, Moon, Play, Search, Sparkles, Sun, Target, TrendingUp, Trophy,
   WifiOff, X
 } from 'lucide-react'
 
@@ -48,7 +57,25 @@ type Lesson = { id: string; course_id: string; title_bn: string; title_en: strin
 type Quiz = { id: string; course_id: string; lesson_id: string | null; title_bn: string; title_en: string | null; pass_percent: number; status: string }
 type QuizQuestion = { id: string; quiz_id: string; prompt_bn: string; options: { id: string; text_bn: string }[]; sort_order: number }
 type QuizReview = { question_id: string; correct_option_id: string; explanation_bn: string; selected_option_id: string | null; is_correct: boolean }
-type QuizResult = { attempt_id: string; correct_count: number; total_count: number; score_percent: number; passed: boolean; review: QuizReview[] }
+type QuizResult = { attempt_id: string; correct_count: number; total_count: number; score_percent: number; passed: boolean; review: QuizReview[]; replayed?: boolean; xp_awarded?: number }
+type LearningSummary = { xp: number; current_streak: number; longest_streak: number; due_reviews: number; total_review_cards: number; mastered_cards: number; quiz_attempts: number }
+
+/** Network failures (vs. server-side validation errors) are queued for later sync. */
+function isNetworkFailure(error: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  const message = (error as { message?: string })?.message ?? ''
+  return error instanceof TypeError || /Failed to fetch|NetworkError|Load failed|network/i.test(message)
+}
+
+/** Build the catalog from downloaded bundles when the backend is unreachable. */
+function catalogFromBundles(bundles: StoredBundle[]): Course[] {
+  return bundles.map((b, index) => ({
+    id: index + 1, dbId: b.course.id, slug: b.course.slug, title: b.course.title_bn,
+    subject: b.course.subject || 'অন্যান্য', grade: `${b.course.grade_level ?? 9}ম শ্রেণি`,
+    lessons: b.lessons.length, progress: 0, color: 'blue', icon: '📘',
+    duration: `${b.lessons.length}টি পাঠ`,
+  }))
+}
 
 const en = {
   home: 'Home', learn: 'Explore', library: 'Library', progress: 'Progress', offline: 'Offline',
@@ -119,8 +146,60 @@ export default function App() {
   const [quizLoading, setQuizLoading] = useState(false)
   const [quizSubmitting, setQuizSubmitting] = useState(false)
   const [quizError, setQuizError] = useState('')
+  const [quizQueued, setQuizQueued] = useState(false)
+  const quizClientId = useRef<string>('')
+  const lessonOpenedAt = useRef<number>(0)
+  // AI conversation thread, scoped to the lesson being studied (null = general).
+  const aiConversation = useRef<{ lessonId: string | null; id: string | null }>({ lessonId: null, id: null })
+  const online = useOnline()
+  const [summary, setSummary] = useState<LearningSummary | null>(() => readState('dibasala-summary', null))
+  const [downloaded, setDownloaded] = useState<string[]>([])
+  const [pendingCount, setPendingCount] = useState(0)
 
   const t = lang === 'bn' ? bn : en
+
+  const refreshDownloaded = useCallback(async () => {
+    try { setDownloaded((await listBundles()).map(b => b.course.slug)) } catch { /* storage unavailable */ }
+  }, [])
+  useEffect(() => { void refreshDownloaded() }, [refreshDownloaded])
+  useEffect(() => {
+    const update = () => { listOutbox().then(items => setPendingCount(items.filter(i => i.status === 'pending').length)).catch(() => {}) }
+    update()
+    return subscribeOutbox(update)
+  }, [])
+
+  const loadSummary = useCallback(async () => {
+    if (!supabase || !userId || !online) return
+    const { data, error } = await supabase.rpc('my_learning_summary')
+    if (!error && data) { setSummary(data as LearningSummary); writeState('dibasala-summary', data) }
+  }, [userId, online])
+  useEffect(() => { void loadSummary() }, [loadSummary])
+
+  /** Replay offline work, then refresh server-derived state. */
+  const syncNow = useCallback(async () => {
+    if (!userId || !online) return
+    const report = await flushOutbox(userId, { force: true })
+    if (report.synced.length) {
+      const xp = report.synced.reduce((sum, r) => sum + (Number(r.result.xp_awarded) || 0), 0)
+      setNotice(lang === 'bn'
+        ? `${report.synced.length}টি অফলাইন কাজ সিঙ্ক হয়েছে${xp ? ` · +${xp} XP` : ''}`
+        : `Synced ${report.synced.length} offline item(s)${xp ? ` · +${xp} XP` : ''}`)
+      setTimeout(() => setNotice(''), 4000)
+      await loadSummary()
+    }
+  }, [userId, online, lang, loadSummary])
+  // Auto-sync on sign-in, on reconnect, and every 5 minutes while open.
+  useEffect(() => {
+    if (!userId || !online) return
+    void syncNow()
+    const timer = setInterval(() => { void flushOutbox(userId) }, 5 * 60 * 1000)
+    return () => clearInterval(timer)
+  }, [userId, online, syncNow])
+  // Keep downloaded courses fresh (one ~40-byte-per-course request).
+  useEffect(() => {
+    if (!online) return
+    refreshStaleBundles().then(r => { if (r.updated.length) void refreshDownloaded() }).catch(() => {})
+  }, [online, refreshDownloaded])
 
   useEffect(() => {
     if (!supabase) return
@@ -130,8 +209,20 @@ export default function App() {
       const fullName = user?.user_metadata?.full_name
       setDisplayName(typeof fullName === 'string' && fullName.trim() ? fullName.trim() : user?.email?.split('@')[0] || 'শিক্ষার্থী')
     }
-    void supabase.auth.getUser().then(({ data, error }) => {
-      if (error) setAuthError('আপনার সাইন-ইন অবস্থা যাচাই করা যায়নি।')
+    // Restore the session from local storage first (works offline), then
+    // re-validate with the server. A network failure must NOT sign the learner
+    // out — only an explicit auth rejection does.
+    const client = supabase
+    void client.auth.getSession().then(async ({ data: { session } }) => {
+      applyUser(session?.user ?? null)
+      if (!session || (typeof navigator !== 'undefined' && navigator.onLine === false)) return
+      const { data, error } = await client.auth.getUser()
+      if (error) {
+        if (isNetworkFailure(error) || (error as { status?: number }).status === 0) return
+        setAuthError('আপনার সাইন-ইন অবস্থা যাচাই করা যায়নি। আবার সাইন ইন করুন।')
+        applyUser(null)
+        return
+      }
       applyUser(data.user)
     })
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -153,8 +244,11 @@ export default function App() {
         .order('created_at', { ascending: true })
       if (cancelled) return
       if (courseError || !courseRows) {
-        setCatalog([])
-        setNotice('কোর্স ডেটা লোড করা যায়নি। পরে আবার চেষ্টা করুন।')
+        // Offline or backend unreachable: fall back to downloaded courses.
+        const bundles = await listBundles().catch(() => [] as StoredBundle[])
+        if (cancelled) return
+        setCatalog(bundles.length ? catalogFromBundles(bundles) : readState<Course[]>('dibasala-catalog-cache', []))
+        setNotice(bundles.length ? 'অফলাইন মোড: ডাউনলোড করা কোর্স দেখানো হচ্ছে।' : 'কোর্স ডেটা লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।')
         return
       }
       const { data: lessonRows, error: lessonError } = await client
@@ -182,10 +276,11 @@ export default function App() {
         }
       })
       setCatalog(mapped)
+      writeState('dibasala-catalog-cache', mapped)
     }
     void loadCatalog()
     return () => { cancelled = true }
-  }, [])
+  }, [online])
 
   useEffect(() => {
     if (!userId) {
@@ -195,7 +290,7 @@ export default function App() {
       return
     }
     const client = supabase
-    if (!client || !catalog.length || !catalog.every(course => course.dbId)) return
+    if (!client || !online || !catalog.length || !catalog.every(course => course.dbId)) return
     let cancelled = false
     const loadLearnerState = async () => {
       const [{ data: bookmarks, error: bookmarkError }, { data: progress, error: progressError }, { data: checklist, error: checklistError }] = await Promise.all([
@@ -221,7 +316,7 @@ export default function App() {
     }
     void loadLearnerState()
     return () => { cancelled = true }
-  }, [userId, catalog.length, catalog.map(course => course.dbId).join(',')])
+  }, [userId, online, catalog.length, catalog.map(course => course.dbId).join(',')])
 
   useEffect(() => {
     if (userId) return
@@ -255,6 +350,8 @@ export default function App() {
     { id: 'learn', label: t.learn, icon: Compass },
     { id: 'library', label: t.library, icon: BookOpen },
     { id: 'progress', label: t.progress, icon: TrendingUp },
+    { id: 'review', label: lang === 'bn' ? 'রিভিশন' : 'Review', icon: Brain },
+    { id: 'curriculum', label: lang === 'bn' ? 'সিলেবাস' : 'Syllabus', icon: MapIcon },
     { id: 'offline', label: t.offline, icon: ArrowDownToLine },
   ]
 
@@ -263,16 +360,32 @@ export default function App() {
     setTimeout(() => setNotice(''), 3200)
   }
 
+  const bundleLessons = (bundle: StoredBundle): Lesson[] =>
+    bundle.lessons.map(l => ({ id: l.id, course_id: bundle.course.id, title_bn: l.title_bn, title_en: l.title_en, body_markdown: l.body_markdown }))
+
   const startCourse = async (c: Course) => {
-    if (!supabase || !c.dbId) {
-      toast(lang === 'bn' ? 'লাইভ কোর্স ডেটা পাওয়া যায়নি।' : 'Live course data is unavailable.')
-      return
-    }
     setCourseLoading(true)
     setCourseError('')
     setSelectedLesson(null)
     setLessonDoneIds([])
+    setCourseLessons([])
+    setSelectedCourse(c)
+    let shownFromBundle = false
     try {
+      // Downloaded bundle first: instant, zero data cost, works offline.
+      const bundle = await getBundle(c.slug).catch(() => undefined)
+      const localDone = readState<string[]>('dibasala-lessons-done', [])
+      if (bundle) {
+        setCourseLessons(bundleLessons(bundle))
+        shownFromBundle = true
+        setLessonDoneIds(bundle.lessons.filter(l => localDone.includes(l.id)).map(l => l.id))
+      }
+      if (!online || !supabase || !c.dbId) {
+        if (!bundle) throw new Error(lang === 'bn'
+          ? 'এই কোর্সটি অফলাইনের জন্য ডাউনলোড করা নেই। অনলাইনে এসে "অফলাইন" ট্যাব থেকে ডাউনলোড করো।'
+          : 'This course is not downloaded. Go online and download it from the Offline tab.')
+        return
+      }
       if (userId) {
         const { data: enrollment, error: enrollmentLookupError } = await supabase.from('enrollments')
           .select('course_id').eq('user_id', userId).eq('course_id', c.dbId).maybeSingle()
@@ -280,63 +393,72 @@ export default function App() {
         if (!enrollment) {
           const { error: enrollmentInsertError } = await supabase.from('enrollments')
             .insert({ user_id: userId, course_id: c.dbId })
-          if (enrollmentInsertError) throw enrollmentInsertError
+          // 23505 = enrolled concurrently from another tab/device; that's fine.
+          if (enrollmentInsertError && enrollmentInsertError.code !== '23505') throw enrollmentInsertError
         }
       }
-      const { data: lessons, error: lessonsError } = await supabase.from('lessons')
-        .select('id, course_id, title_bn, title_en, body_markdown')
-        .eq('course_id', c.dbId)
-        .eq('status', 'published')
-        .order('sort_order', { ascending: true })
-      if (lessonsError) throw lessonsError
-      setCourseLessons(lessons ?? [])
-      if (userId && lessons?.length) {
-        const { data: progressRows, error: progressError } = await supabase.from('lesson_progress')
-          .select('lesson_id')
-          .eq('user_id', userId)
-          .in('lesson_id', lessons.map(lesson => lesson.id))
-        if (progressError) throw progressError
-        setLessonDoneIds((progressRows ?? []).map(row => row.lesson_id))
+      let lessonList: Lesson[]
+      if (bundle) {
+        lessonList = bundleLessons(bundle)
+      } else {
+        const { data, error } = await supabase.from('lessons')
+          .select('id, course_id, title_bn, title_en, body_markdown')
+          .eq('course_id', c.dbId).eq('status', 'published').order('sort_order', { ascending: true })
+        if (error) throw error
+        lessonList = data ?? []
+        setCourseLessons(lessonList)
       }
-      setSelectedCourse(c)
+      if (userId && lessonList.length) {
+        const { data: progressRows, error: progressError } = await supabase.from('lesson_progress')
+          .select('lesson_id').eq('user_id', userId).in('lesson_id', lessonList.map(lesson => lesson.id))
+        if (progressError) throw progressError
+        const serverDone = (progressRows ?? []).map(row => row.lesson_id)
+        setLessonDoneIds([...new Set([...serverDone, ...lessonList.filter(l => localDone.includes(l.id)).map(l => l.id)])])
+      }
     } catch (error) {
+      if (isNetworkFailure(error) && shownFromBundle) return // bundle content is already shown
       setCourseError(error instanceof Error ? error.message : 'Course could not be opened.')
     } finally {
       setCourseLoading(false)
     }
   }
 
+  const openLesson = (lesson: Lesson) => { lessonOpenedAt.current = Date.now(); setSelectedLesson(lesson) }
+
   const markLessonComplete = async () => {
-    if (!selectedCourse?.dbId || !selectedLesson || !supabase) return
-    if (!userId) {
+    if (!selectedCourse || !selectedLesson) return
+    const secondsSpent = lessonOpenedAt.current ? Math.round((Date.now() - lessonOpenedAt.current) / 1000) : 0
+    const lessonId = selectedLesson.id
+    const rememberLocally = () => {
+      const localDone = readState<string[]>('dibasala-lessons-done', [])
+      if (!localDone.includes(lessonId)) writeState('dibasala-lessons-done', [...localDone, lessonId])
+      setLessonDoneIds(old => old.includes(lessonId) ? old : [...old, lessonId])
+    }
+    const queue = async () => {
+      await enqueue('lesson_complete', { lesson_id: lessonId, seconds_spent: secondsSpent }, userId)
+      rememberLocally()
+      toast(userId
+        ? (lang === 'bn' ? 'অফলাইনে সংরক্ষিত — নেট ফিরলে সিঙ্ক হবে' : 'Saved offline — will sync when online')
+        : (lang === 'bn' ? 'এই ডিভাইসে সংরক্ষিত — সাইন ইন করলে অ্যাকাউন্টে সিঙ্ক হবে' : 'Saved on this device — sign in to sync'))
+    }
+    if (!online) { await queue(); return }
+    if (!userId || !supabase) {
       setAuthError(lang === 'bn' ? 'অগ্রগতি সংরক্ষণ করতে আগে সাইন ইন করুন।' : 'Sign in to save your progress.')
       setAuthMode('signin')
       setAuthOpen(true)
       return
     }
     try {
-      const { error: lessonError } = await supabase.from('lesson_progress').upsert({
-        user_id: userId,
-        lesson_id: selectedLesson.id,
-        completed_at: new Date().toISOString(),
-        seconds_spent: 0,
-      }, { onConflict: 'user_id,lesson_id' })
-      if (lessonError) throw lessonError
-      const nextDone = lessonDoneIds.includes(selectedLesson.id) ? lessonDoneIds : [...lessonDoneIds, selectedLesson.id]
-      setLessonDoneIds(nextDone)
-      const progressPercent = Math.round((nextDone.length / Math.max(courseLessons.length, 1)) * 100)
-      const { error: courseProgressError } = await supabase.from('course_progress').upsert({
-        user_id: userId,
-        course_id: selectedCourse.dbId,
-        progress_percent: progressPercent,
-        completed_at: progressPercent === 100 ? new Date().toISOString() : null,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,course_id' })
-      if (courseProgressError) throw courseProgressError
-      setCatalog(old => old.map(course => course.id === selectedCourse.id ? { ...course, progress: progressPercent } : course))
-      if (progressPercent === 100) setCompleted(old => old.includes(selectedCourse.id) ? old : [...old, selectedCourse.id])
-      toast(lang === 'bn' ? 'পাঠের অগ্রগতি সংরক্ষণ হয়েছে' : 'Lesson progress saved')
+      const { data, error } = await supabase.rpc('complete_lesson', { p_lesson_id: lessonId, p_seconds_spent: secondsSpent })
+      if (error) throw error
+      const progress = data as { progress_percent: number }
+      rememberLocally()
+      setCatalog(old => old.map(course => course.id === selectedCourse.id ? { ...course, progress: progress.progress_percent } : course))
+      if (progress.progress_percent >= 100) setCompleted(old => old.includes(selectedCourse.id) ? old : [...old, selectedCourse.id])
+      toast(lang === 'bn' ? 'পাঠের অগ্রগতি সংরক্ষণ হয়েছে' : 'Lesson progress saved')
+      void loadSummary()
     } catch (error) {
+      if (isNetworkFailure(error)) { await queue(); return }
       setCourseError(error instanceof Error ? error.message : 'Progress could not be saved.')
     }
   }
@@ -413,44 +535,61 @@ export default function App() {
     else toast(lang === 'bn' ? 'সাইন আউট হয়েছে' : 'Signed out')
   }
 
-  const openQuizLibrary = async () => {
-    if (!supabase) {
-      toast(lang === 'bn' ? 'Supabase সংযোগ পাওয়া যায়নি।' : 'Supabase connection is unavailable.')
-      return
+  /** Quizzes from downloaded bundles (used offline or when the network fails). */
+  const offlineQuizzes = async (): Promise<{ quizzes: Quiz[]; questions: Record<string, QuizQuestion[]> }> => {
+    const bundles = await listBundles().catch(() => [] as StoredBundle[])
+    const quizzes: Quiz[] = []
+    const questions: Record<string, QuizQuestion[]> = {}
+    for (const b of bundles) for (const q of b.quizzes) {
+      quizzes.push({ id: q.id, course_id: b.course.id, lesson_id: q.lesson_id, title_bn: q.title_bn, title_en: q.title_en, pass_percent: q.pass_percent, status: 'published' })
+      questions[q.id] = q.questions.map(x => ({ ...x, quiz_id: q.id }))
     }
+    return { quizzes, questions }
+  }
+
+  const openQuizLibrary = async () => {
     setQuizOpen(true)
     setSelectedQuiz(null)
     setQuizResult(null)
+    setQuizQueued(false)
     setQuizQuestions([])
     setQuizError('')
     setQuizLoading(true)
+    const useOffline = async () => {
+      const { quizzes } = await offlineQuizzes()
+      setQuizList(quizzes)
+      if (!quizzes.length) setQuizError(lang === 'bn' ? 'অফলাইনে কুইজ দিতে আগে "অফলাইন" ট্যাব থেকে কোর্স ডাউনলোড করো।' : 'Download a course from the Offline tab to take quizzes offline.')
+    }
     try {
-      const { data: course, error: courseError } = await supabase.from('courses')
-        .select('id').eq('slug', 'force-and-motion').eq('status', 'published').maybeSingle()
-      if (courseError) throw courseError
-      if (!course) throw new Error(lang === 'bn' ? 'SSC পদার্থবিজ্ঞান কোর্স পাওয়া যায়নি।' : 'SSC Physics course was not found.')
+      if (!online || !supabase) { await useOffline(); return }
       const { data, error } = await supabase.from('quizzes')
         .select('id, course_id, lesson_id, title_bn, title_en, pass_percent, status')
-        .eq('course_id', course.id).eq('status', 'published').order('created_at', { ascending: true })
+        .eq('status', 'published').order('created_at', { ascending: true })
       if (error) throw error
       setQuizList(data ?? [])
       if (!data?.length) setQuizError(lang === 'bn' ? 'এখনও কোনো প্রকাশিত কুইজ নেই।' : 'No published quizzes yet.')
     } catch (error) {
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'কুইজ লোড হয়নি।' : 'Could not load quizzes.'))
+      if (isNetworkFailure(error)) { await useOffline(); return }
+      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'কুইজ লোড হয়নি।' : 'Could not load quizzes.'))
     } finally {
       setQuizLoading(false)
     }
   }
 
   const startQuiz = async (quiz: Quiz) => {
-    if (!supabase) return
     setSelectedQuiz(quiz)
     setQuizQuestions([])
     setQuizAnswers({})
     setQuizResult(null)
+    setQuizQueued(false)
     setQuizError('')
     setQuizLoading(true)
+    // One idempotency key per attempt: retries and offline replays reuse it.
+    quizClientId.current = uuid()
     try {
+      const { questions } = await offlineQuizzes()
+      if (questions[quiz.id]?.length) { setQuizQuestions(questions[quiz.id]); return }
+      if (!online || !supabase) throw new Error(lang === 'bn' ? 'এই কুইজটি ডাউনলোড করা নেই।' : 'This quiz is not downloaded.')
       const { data, error } = await supabase.from('quiz_questions')
         .select('id, quiz_id, prompt_bn, options, sort_order')
         .eq('quiz_id', quiz.id).order('sort_order', { ascending: true })
@@ -458,79 +597,74 @@ export default function App() {
       setQuizQuestions((data ?? []) as QuizQuestion[])
       if (!data?.length) setQuizError(lang === 'bn' ? 'এই কুইজে প্রশ্ন নেই।' : 'This quiz has no questions.')
     } catch (error) {
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'প্রশ্ন লোড হয়নি।' : 'Could not load questions.'))
+      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'প্রশ্ন লোড হয়নি।' : 'Could not load questions.'))
     } finally {
       setQuizLoading(false)
     }
   }
 
   const submitQuiz = async () => {
-    if (!supabase || !selectedQuiz || quizSubmitting) return
-    if (!userId) {
+    if (!selectedQuiz || quizSubmitting) return
+    if (Object.keys(quizAnswers).length !== quizQuestions.length) {
+      setQuizError(lang === 'bn' ? 'সব প্রশ্নের উত্তর দিন।' : 'Please answer every question.')
+      return
+    }
+    // Same client id as the online attempt, so a half-delivered request is never graded twice.
+    const queue = async () => {
+      await enqueue('quiz_attempt', { quiz_id: selectedQuiz.id, answers: quizAnswers }, userId, quizClientId.current)
+      setQuizQueued(true)
+    }
+    setQuizError('')
+    if (!online) { setQuizSubmitting(true); try { await queue() } finally { setQuizSubmitting(false) } return }
+    if (!userId || !supabase) {
       setQuizError(lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে আগে সাইন ইন করুন।' : 'Sign in first to save your result.')
       setAuthMode('signin')
       setAuthOpen(true)
       return
     }
-    if (Object.keys(quizAnswers).length !== quizQuestions.length) {
-      setQuizError(lang === 'bn' ? 'সব প্রশ্নের উত্তর দিন।' : 'Please answer every question.')
-      return
-    }
     setQuizSubmitting(true)
-    setQuizError('')
     try {
-      const { data, error } = await supabase.rpc('submit_quiz_attempt', {
+      const { data, error } = await supabase.rpc('submit_quiz_attempt_v2', {
         p_quiz_id: selectedQuiz.id,
         p_answers: quizAnswers,
+        p_client_attempt_id: quizClientId.current,
+        p_source: 'online',
       })
       if (error) throw error
-      setQuizResult(data as QuizResult)
-      toast(lang === 'bn' ? 'কুইজের ফলাফল সংরক্ষণ হয়েছে।' : 'Quiz result saved.')
+      const result = data as QuizResult
+      setQuizResult(result)
+      toast(lang === 'bn'
+        ? `কুইজের ফলাফল সংরক্ষণ হয়েছে${result.xp_awarded ? ` · +${result.xp_awarded} XP` : ''}`
+        : `Quiz result saved${result.xp_awarded ? ` · +${result.xp_awarded} XP` : ''}`)
+      void loadSummary()
     } catch (error) {
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'ফলাফল জমা হয়নি।' : 'Could not submit quiz.'))
+      if (isNetworkFailure(error)) { await queue(); return }
+      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'ফলাফল জমা হয়নি।' : 'Could not submit quiz.'))
     } finally {
       setQuizSubmitting(false)
     }
   }
 
   const askAI = async () => {
-    if (!aiQ.trim()) return
-    if (!supabase) {
-      setAiAnswer(lang === 'bn' ? 'AI Tutor কনফিগার করা হয়নি, পরে চেষ্টা করুন।' : 'AI Tutor is not configured. Please try again later.')
+    if (!aiQ.trim() || aiLoading) return
+    if (!online) {
+      setAiAnswer(lang === 'bn' ? 'AI টিউটরের জন্য ইন্টারনেট লাগবে। ততক্ষণ ডাউনলোড করা পাঠ পড়ো।' : 'AI Tutor needs internet. Read your downloaded lessons meanwhile.')
+      return
+    }
+    if (!userId) {
+      setAiAnswer(lang === 'bn' ? 'AI টিউটর ব্যবহারের আগে সাইন ইন করুন।' : 'Please sign in before using AI Tutor.')
+      setAuthOpen(true)
       return
     }
     setAiLoading(true)
     setAiAnswer('')
     try {
-      const { data: { session }, error: sessionError } = await supabase.auth.getSession()
-      if (sessionError) throw sessionError
-      if (!session?.access_token) {
-        setAiAnswer(lang === 'bn' ? 'AI টিউটর ব্যবহারের আগে সাইন ইন করুন।' : 'Please sign in before using AI Tutor.')
-        setAuthOpen(true)
-        return
-      }
-      const url = import.meta.env.VITE_SUPABASE_URL
-      const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-      if (!url || !key) throw new Error(lang === 'bn' ? 'Supabase কনফিগারেশন অসম্পূর্ণ।' : 'Supabase configuration is incomplete.')
-      const res = await fetch(`${url}/functions/v1/ai-tutor`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: key,
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ question: aiQ.trim() }),
-      })
-      if (!res.ok) {
-        let message = `Request failed (${res.status})`
-        try {
-          const payload = await res.json()
-          if (typeof payload.error === 'string') message = payload.error
-        } catch { /* keep generic status */ }
-        throw new Error(message)
-      }
-      const data = await res.json()
-      setAiAnswer(data.answer || (lang === 'bn' ? 'কোনো উত্তর পাওয়া যায়নি।' : 'No answer returned.'))
+      const lessonId = selectedLesson?.id ?? null
+      if (aiConversation.current.lessonId !== lessonId) aiConversation.current = { lessonId, id: null }
+      const data = await askAiTutor(aiQ.trim(), { lessonId, conversationId: aiConversation.current.id })
+      aiConversation.current = { lessonId, id: data.conversation_id ?? null }
+      setAiQ('')
+      setAiAnswer(data.answer || (lang === 'bn' ? 'কোনো উত্তর পাওয়া যায়নি।' : 'No answer returned.'))
     } catch (error) {
       setAiAnswer((lang === 'bn' ? 'সমস্যা: ' : 'Error: ') + (error instanceof Error ? error.message : 'Unknown error'))
     } finally {
@@ -564,10 +698,13 @@ export default function App() {
           {nav.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
+              data-testid={`nav-${id}`}
               className={`nav-item ${active === id ? 'active' : ''}`}
               onClick={() => { setActive(id); setMenu(false) }}
             >
               <Icon size={18} /><span>{label}</span>
+              {id === 'review' && (summary?.due_reviews ?? 0) > 0 && <span className="nav-new">{summary!.due_reviews}</span>}
+              {id === 'offline' && pendingCount > 0 && <span className="nav-new">{pendingCount}</span>}
             </button>
           ))}
         </nav>
@@ -589,7 +726,7 @@ export default function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <button className="icon-btn menu-btn" onClick={() => setMenu(true)} aria-label="Menu">
+          <button className="icon-btn menu-btn" data-testid="menu" onClick={() => setMenu(true)} aria-label="Menu">
             <Menu size={20} />
           </button>
           <div className="breadcrumb">
@@ -612,13 +749,21 @@ export default function App() {
                 <button className="auth-trigger" onClick={signOut}>{lang === 'bn' ? 'সাইন আউট' : 'Sign out'}</button>
               </div>
             ) : (
-              <button className="auth-trigger" onClick={() => { setAuthError(''); setAuthOpen(true) }}>
+              <button className="auth-trigger" data-testid="auth-open" onClick={() => { setAuthError(''); setAuthOpen(true) }}>
                 {lang === 'bn' ? 'সাইন ইন' : 'Sign in'}
               </button>
             )}
           </div>
         </header>
 
+        {!online && (
+          <div className="offline-banner" role="status" data-testid="offline-banner">
+            <WifiOff size={15} />
+            {lang === 'bn'
+              ? `অফলাইন মোড — ডাউনলোড করা ${downloaded.length}টি কোর্স পড়া ও কুইজ চালু আছে${pendingCount ? `; ${pendingCount}টি কাজ সিঙ্কের অপেক্ষায়` : ''}`
+              : `Offline — ${downloaded.length} downloaded course(s) available${pendingCount ? `; ${pendingCount} item(s) waiting to sync` : ''}`}
+          </div>
+        )}
         <div className="page-content">
           <section className="welcome-row">
             <div>
@@ -651,15 +796,15 @@ export default function App() {
             </div>
             <div className="stat-card glass">
               <div className="stat-icon orange"><Clock3 size={18} /></div>
-              <span>{t.minutes}</span>
-              <strong>—</strong>
-              <em>{lang === 'bn' ? 'সময় ট্র্যাকিং চালু হয়নি' : 'Time tracking not enabled'}</em>
+              <span>XP</span>
+              <strong data-testid="stat-xp">{summary ? summary.xp : '—'}</strong>
+              <em>{summary ? (lang === 'bn' ? `${summary.mastered_cards}টি প্রশ্ন আয়ত্ত · ${summary.due_reviews}টি রিভিশন বাকি` : `${summary.mastered_cards} mastered · ${summary.due_reviews} due`) : (lang === 'bn' ? 'সাইন ইন করলে XP দেখাবে' : 'Sign in to earn XP')}</em>
             </div>
             <div className="stat-card glass">
               <div className="stat-icon pink"><Sparkles size={18} /></div>
               <span>{t.streak}</span>
-              <strong>—</strong>
-              <em>{lang === 'bn' ? 'ধারাবাহিকতার তথ্য নেই' : 'Streak data unavailable'}</em>
+              <strong>{summary ? `${summary.current_streak}` : '—'} {summary && <small>{lang === 'bn' ? 'দিন' : 'days'}</small>}</strong>
+              <em>{summary ? (lang === 'bn' ? `সর্বোচ্চ ${summary.longest_streak} দিন` : `Best ${summary.longest_streak} days`) : (lang === 'bn' ? 'সাইন ইন করলে ধারাবাহিকতা দেখাবে' : 'Sign in to track your streak')}</em>
             </div>
             <div className="stat-card glass">
               <div className="stat-icon green"><Trophy size={18} /></div>
@@ -770,7 +915,7 @@ export default function App() {
               <h2>{t.quick}</h2>
               <p>{lang === 'bn' ? 'এক ট্যাপে দরকারি জায়গায়' : 'Jump into what you need'}</p>
             </div>
-            <button onClick={() => { void openQuizLibrary() }}>
+            <button data-testid="quiz-launch" onClick={() => { void openQuizLibrary() }}>
               <span className="quick-icon orange"><Target size={18} /></span>
               <b>{t.quiz}</b>
               <ArrowRight size={15} />
@@ -822,15 +967,19 @@ export default function App() {
             </section>
           )}
           {active === 'offline' && (
-            <section className="section-block">
-              <div className="section-heading"><div><h2>{lang === 'bn' ? 'অফলাইন শেখা' : 'Offline learning'}</h2><p>{lang === 'bn' ? 'অফলাইনে পড়ার জন্য পাঠ ডিভাইসে সংরক্ষণ করার সুবিধা এখনও প্রস্তুত নয়।' : 'Saving lessons for offline reading is not enabled yet.'}</p></div></div>
-              <div className="recommend-panel glass" style={{ padding: 24 }}>
-                <WifiOff size={28} />
-                <h3>{lang === 'bn' ? 'ইন্টারনেট সংযোগ প্রয়োজন' : 'Internet connection required'}</h3>
-                <p>{lang === 'bn' ? 'বর্তমানে কোর্স ও পাঠ সরাসরি DIBASALA ব্যাকএন্ড থেকে লোড হয়। অফলাইন ক্যাশিং পরবর্তী কাজের অংশ।' : 'Courses and lessons currently load from the DIBASALA backend. Offline caching remains a follow-up feature.'}</p>
-                <button className="auth-submit" onClick={() => setActive('learn')}>{lang === 'bn' ? 'অনলাইন কোর্স দেখুন' : 'Browse online courses'}</button>
-              </div>
-            </section>
+            <OfflineCenter lang={lang} online={online} userId={userId}
+              courses={catalog.map(c => ({ slug: c.slug, title: c.title, lessons: c.lessons }))}
+              onSyncNow={syncNow} onBundlesChanged={() => { void refreshDownloaded() }} />
+          )}
+          {active === 'review' && (
+            <ReviewSession lang={lang} userId={userId} online={online} onChanged={() => { void loadSummary() }}
+              onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />
+          )}
+          {active === 'curriculum' && (
+            <CurriculumMap lang={lang} online={online} onOpenCourse={slug => {
+              const course = catalog.find(c => c.slug === slug)
+              if (course) void startCourse(course)
+            }} />
           )}
         </div>
       </main>
@@ -876,20 +1025,23 @@ export default function App() {
               <div>
                 <button className="auth-switch" onClick={() => setSelectedLesson(null)}>{lang === 'bn' ? '← সব পাঠ' : '← All lessons'}</button>
                 <h3>{selectedLesson.title_bn}</h3>
-                <div className="ai-answer" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65, maxHeight: 300, overflow: 'auto' }}>{selectedLesson.body_markdown}</div>
+                <div className="lesson-body" data-testid="lesson-body"><Markdown source={selectedLesson.body_markdown} /></div>
                 {lessonDoneIds.includes(selectedLesson.id) ? (
-                  <p className="ai-hint">{lang === 'bn' ? 'এই পাঠটি সম্পন্ন হয়েছে ✓' : 'Lesson completed ✓'}</p>
+                  <p className="ai-hint" data-testid="lesson-done">{lang === 'bn' ? 'এই পাঠটি সম্পন্ন হয়েছে ✓' : 'Lesson completed ✓'}</p>
                 ) : (
-                  <button className="auth-submit" onClick={() => { void markLessonComplete() }}>{lang === 'bn' ? 'পাঠ সম্পন্ন করেছি' : 'Mark lesson complete'}</button>
+                  <button className="auth-submit" data-testid="mark-complete" onClick={() => { void markLessonComplete() }}>{lang === 'bn' ? 'পাঠ সম্পন্ন করেছি' : 'Mark lesson complete'}</button>
                 )}
                 {!userId && <p className="ai-hint">{lang === 'bn' ? 'অগ্রগতি সংরক্ষণ করতে সাইন ইন করুন।' : 'Sign in to save progress.'}</p>}
+                <button className="auth-switch" onClick={() => { setAiQ(lang === 'bn' ? 'এই পাঠের মূল ধারণাগুলো সহজ করে বুঝিয়ে দাও' : 'Explain the key ideas of this lesson simply'); setAiOpen(true) }}>
+                  <Bot size={14} /> {lang === 'bn' ? 'এই পাঠ নিয়ে AI-কে প্রশ্ন করো' : 'Ask AI about this lesson'}
+                </button>
               </div>
             )}
             {!courseLoading && !selectedLesson && (
               <div>
                 {courseLessons.length === 0 && <p className="ai-hint">{lang === 'bn' ? 'এখনও কোনো প্রকাশিত পাঠ নেই।' : 'No published lessons yet.'}</p>}
                 {courseLessons.map((lesson, index) => (
-                  <button key={lesson.id} className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => setSelectedLesson(lesson)}>
+                  <button key={lesson.id} data-testid="lesson-item" className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => openLesson(lesson)}>
                     <div className="mini-icon blue">{lessonDoneIds.includes(lesson.id) ? '✓' : index + 1}</div>
                     <div className="mini-info"><b>{lesson.title_bn}</b><span>{lessonDoneIds.includes(lesson.id) ? (lang === 'bn' ? 'সম্পন্ন' : 'Completed') : (lang === 'bn' ? 'পাঠ শুরু করুন' : 'Open lesson')}</span></div>
                     <ArrowRight size={15} />
@@ -906,19 +1058,31 @@ export default function App() {
           <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={lang === 'bn' ? 'SSC পদার্থবিজ্ঞান কুইজ' : 'SSC Physics quizzes'} onClick={event => event.stopPropagation()}>
             <div className="ai-head">
               <Target size={20} />
-              <b>{selectedQuiz?.title_bn ?? (lang === 'bn' ? 'SSC পদার্থবিজ্ঞান কুইজ' : 'SSC Physics quizzes')}</b>
+              <b>{selectedQuiz?.title_bn ?? (lang === 'bn' ? 'কুইজ' : 'Quizzes')}</b>
               <button onClick={() => { setQuizOpen(false); setSelectedQuiz(null) }} aria-label="Close"><X size={18} /></button>
             </div>
             {quizLoading && <p className="ai-hint">{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</p>}
             {quizError && <p className="auth-error" role="alert">{quizError}</p>}
             {!selectedQuiz && !quizLoading && quizList.map(quiz => (
-              <button key={quiz.id} className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => { void startQuiz(quiz) }}>
+              <button key={quiz.id} data-testid="quiz-item" className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => { void startQuiz(quiz) }}>
                 <div className="mini-icon orange"><Target size={17} /></div>
                 <div className="mini-info"><b>{quiz.title_bn}</b><span>{lang === 'bn' ? `পাস নম্বর: ${quiz.pass_percent}%` : `Pass mark: ${quiz.pass_percent}%`}</span></div>
                 <ArrowRight size={15} />
               </button>
             ))}
-            {selectedQuiz && !quizResult && !quizLoading && quizQuestions.map((question, index) => (
+            {quizQueued && (
+              <div className="rv-feedback ok" data-testid="quiz-queued">
+                <CheckCircle2 size={18} />
+                <div>
+                  <b>{lang === 'bn' ? 'উত্তর এই ডিভাইসে সংরক্ষিত হয়েছে' : 'Answers saved on this device'}</b>
+                  <p>{userId
+                    ? (lang === 'bn' ? 'ইন্টারনেট ফিরলে সার্ভার উত্তর যাচাই করবে, XP দেবে আর ভুল প্রশ্নগুলো রিভিশনে যোগ করবে।' : 'When you are back online the server grades it, awards XP and adds missed questions to Review.')
+                    : (lang === 'bn' ? 'সাইন ইন করে অনলাইনে এলে ফলাফল তোমার অ্যাকাউন্টে যোগ হবে।' : 'Sign in while online to add the result to your account.')}</p>
+                  <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizQueued(false); setQuizQuestions([]) }}>{lang === 'bn' ? 'অন্য কুইজ' : 'Another quiz'}</button>
+                </div>
+              </div>
+            )}
+            {selectedQuiz && !quizResult && !quizQueued && !quizLoading && quizQuestions.map((question, index) => (
               <fieldset key={question.id} style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 12, margin: '12px 0' }}>
                 <legend style={{ padding: '0 6px', fontWeight: 700 }}>{index + 1}. {question.prompt_bn}</legend>
                 <div style={{ display: 'grid', gap: 8 }}>
@@ -932,8 +1096,8 @@ export default function App() {
                 </div>
               </fieldset>
             ))}
-            {selectedQuiz && !quizResult && !quizLoading && quizQuestions.length > 0 && (
-              <button className="auth-submit" disabled={quizSubmitting} onClick={() => { void submitQuiz() }}>
+            {selectedQuiz && !quizResult && !quizQueued && !quizLoading && quizQuestions.length > 0 && (
+              <button className="auth-submit" data-testid="quiz-submit" disabled={quizSubmitting} onClick={() => { void submitQuiz() }}>
                 {quizSubmitting ? (lang === 'bn' ? 'জমা হচ্ছে…' : 'Submitting…') : (lang === 'bn' ? 'উত্তর জমা দিন' : 'Submit answers')}
               </button>
             )}
@@ -953,7 +1117,7 @@ export default function App() {
                 <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizResult(null); setQuizQuestions([]); setQuizError('') }}>{lang === 'bn' ? 'অন্য কুইজ বেছে নিন' : 'Choose another quiz'}</button>
               </div>
             )}
-            {!userId && selectedQuiz && !quizResult && <p className="ai-hint">{lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে সাইন ইন করতে হবে।' : 'Sign in to save your result.'}</p>}
+            {!userId && online && selectedQuiz && !quizResult && !quizQueued && <p className="ai-hint">{lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে সাইন ইন করতে হবে।' : 'Sign in to save your result.'}</p>}
           </section>
         </div>
       )}
@@ -966,7 +1130,9 @@ export default function App() {
               <b>{t.aiTutor}</b>
               <button onClick={() => setAiOpen(false)} aria-label="Close"><X size={18} /></button>
             </div>
-            <p className="ai-hint">{t.aiHint}</p>
+            <p className="ai-hint">{selectedLesson
+              ? (lang === 'bn' ? `প্রসঙ্গ: ${selectedLesson.title_bn}` : `Context: ${selectedLesson.title_bn}`)
+              : (lang === 'bn' ? 'NCTB পাঠ্যক্রম অনুযায়ী বাংলায় ধাপে ধাপে উত্তর · দিনে ১০টি প্রশ্ন' : 'Step-by-step answers aligned with the NCTB curriculum · 10 questions/day')}</p>
             {aiAnswer && (
               <div className="ai-answer" style={{
                 background: 'var(--line)',
@@ -978,7 +1144,7 @@ export default function App() {
                 maxHeight: 180,
                 overflow: 'auto'
               }}>
-                {aiAnswer}
+                <Markdown source={aiAnswer} />
               </div>
             )}
             <div className="ai-input-row">
@@ -997,6 +1163,7 @@ export default function App() {
         </div>
       )}
 
+      <PwaPrompts lang={lang} />
       {notice && (
         <div className="toast" role="status">
           <CheckCircle2 size={16} />
@@ -1019,7 +1186,7 @@ function CourseCard({
   t: typeof bn
 }) {
   return (
-    <article className="course-card glass">
+    <article className="course-card glass" data-testid={`course-${course.slug}`}>
       <div className={`course-art ${course.color}`}>
         <span className="course-subject">{course.subject}</span>
         <span className="course-symbol">{course.icon}</span>
@@ -1045,7 +1212,7 @@ function CourseCard({
             style={{ width: `${course.progress}%` }}
           />
         </div>
-        <button className="course-cta" onClick={onStart}>
+        <button className="course-cta" data-testid="course-cta" onClick={onStart}>
           {course.progress > 0 ? t.resume : t.start}
           <Play size={13} fill="currentColor" />
         </button>
