@@ -98,6 +98,7 @@ All of it is free at the core.
 | Phase | Scope | Exit gate |
 |---|---|---|
 | **1. Offline core (DONE, this release)** | Offline bundles, outbox sync, server-graded quizzes, spaced review, curriculum map (8 subjects / 51 chapters, 2026), XP and streak, grounded AI tutor, PWA, Android build pipeline | SQL acceptance suite, 14 unit tests and live E2E all green (Section 5) |
+| **1b. dibashala English + earned Premium + SSC 2027 (DONE)** | AI speaking partner, Ask, offline listening, token economy (no payments), grounded deep research, 2027 full-syllabus map, exam timetable, English 2nd-paper course. See [`DIBASHALA_ENGLISH_PLAN.md`](DIBASHALA_ENGLISH_PLAN.md) | `dibashala_tokens_research.sql` green; live speaking/ask/research run |
 | 2. Content scale | Lesson authoring pipeline (Markdown → review → publish) for SSC Physics, Chemistry, Math and English, all chapters. Bundle delta updates. Image assets as WebP ≤ 60 KB | Every chapter in the 2026 short syllabus has ≥ 1 lesson and ≥ 10 MCQs, each reviewed by a subject teacher |
 | 3. Engagement | Daily goal, streak freeze, weekly report for parents (SMS), class leaderboards (opt-in) | D7 retention ≥ 25% in a pilot of 300 students |
 | 4. Teachers and schools | Teacher dashboard (read-only aggregates via RLS views), assignment codes, offline sync for class tablets | 3 pilot schools outside Dhaka |

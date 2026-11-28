@@ -1,6 +1,7 @@
 /**
- * NCTB curriculum map: subjects → chapters, flagging SSC 2026 short-syllabus
- * chapters and which chapters already have DIBASALA lessons. Cached in
+ * NCTB curriculum map: subjects → chapters per exam year. SSC 2026 used a
+ * short syllabus; SSC 2027 is the FULL syllabus (every chapter examinable),
+ * and English items carry their exam marks. Also flags chapters and which chapters already have DIBASALA lessons. Cached in
  * IndexedDB so it also works offline after the first visit.
  */
 import { useEffect, useMemo, useState } from 'react'
@@ -9,7 +10,7 @@ import { supabase } from '../lib/supabase'
 import { idbGet, idbSet } from '../lib/offlineDb'
 
 type Subject = { code: string; name_bn: string; name_en: string; stage: string; stream: string | null; sort_order: number }
-type Chapter = { id: string; subject_code: string; chapter_no: number; title_bn: string; title_en: string | null; in_short_syllabus: boolean; syllabus_year: number }
+type Chapter = { id: string; subject_code: string; chapter_no: number; title_bn: string; title_en: string | null; in_short_syllabus: boolean; syllabus_year: number; exam_marks?: number | null }
 type Linked = { chapter_id: string; course_slug: string }
 type MapData = { subjects: Subject[]; chapters: Chapter[]; linked: Linked[]; fetched_at: string }
 
@@ -20,6 +21,7 @@ export function CurriculumMap({ lang, online, onOpenCourse }: { lang: 'bn' | 'en
   const [data, setData] = useState<MapData | null>(null)
   const [subject, setSubject] = useState<string>('')
   const [shortOnly, setShortOnly] = useState(false)
+  const [year, setYear] = useState(2027)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -30,7 +32,7 @@ export function CurriculumMap({ lang, online, onOpenCourse }: { lang: 'bn' | 'en
       if (!online || !supabase) return
       const [s, c, l] = await Promise.all([
         supabase.from('curriculum_subjects').select('code, name_bn, name_en, stage, stream, sort_order').order('sort_order'),
-        supabase.from('curriculum_chapters').select('id, subject_code, chapter_no, title_bn, title_en, in_short_syllabus, syllabus_year').order('chapter_no'),
+        supabase.from('curriculum_chapters').select('id, subject_code, chapter_no, title_bn, title_en, in_short_syllabus, syllabus_year, exam_marks').order('chapter_no'),
         supabase.from('lessons').select('chapter_id, courses!inner(slug)').eq('status', 'published').not('chapter_id', 'is', null),
       ])
       if (cancelled) return
@@ -46,31 +48,58 @@ export function CurriculumMap({ lang, online, onOpenCourse }: { lang: 'bn' | 'en
     return () => { cancelled = true }
   }, [online])
 
+  // Years present in the data (older caches may only have 2026).
+  const years = useMemo(() => [...new Set((data?.chapters ?? []).map(c => c.syllabus_year))].sort((a, b) => b - a), [data])
+  const activeYear = years.includes(year) ? year : (years[0] ?? year)
+  const isShortYear = activeYear === 2026
   const chapters = useMemo(() => (data?.chapters ?? [])
-    .filter(c => c.subject_code === subject && (!shortOnly || c.in_short_syllabus)), [data, subject, shortOnly])
-  const linkFor = (id: string) => data?.linked.find(l => l.chapter_id === id)
+    .filter(c => c.subject_code === subject && c.syllabus_year === activeYear && (!isShortYear || !shortOnly || c.in_short_syllabus)),
+  [data, subject, shortOnly, activeYear, isShortYear])
+  // A lesson linked to a chapter in ANY syllabus year covers the same
+  // (subject, chapter_no) in other years: chapter content does not change.
+  const linkByKey = useMemo(() => {
+    const keyOf = new Map((data?.chapters ?? []).map(c => [c.id, `${c.subject_code}#${c.chapter_no}`]))
+    const m = new Map<string, Linked>()
+    for (const l of data?.linked ?? []) { const k = keyOf.get(l.chapter_id); if (k && !m.has(k)) m.set(k, l) }
+    return m
+  }, [data])
+  const linkFor = (id: string) => {
+    const c = data?.chapters.find(x => x.id === id)
+    return data?.linked.find(l => l.chapter_id === id) ?? (c ? linkByKey.get(`${c.subject_code}#${c.chapter_no}`) : undefined)
+  }
 
   if (error) return <p className="auth-error">{error}</p>
   if (!data) return <p className="ai-hint">{online ? (bn ? 'লোড হচ্ছে…' : 'Loading…') : (bn ? 'সিলেবাস দেখতে একবার অনলাইনে আসো।' : 'Go online once to load the syllabus.')}</p>
 
-  const covered = data.chapters.filter(c => c.subject_code === subject && linkFor(c.id)).length
-  const total = data.chapters.filter(c => c.subject_code === subject).length
+  const inYear = data.chapters.filter(c => c.subject_code === subject && c.syllabus_year === activeYear)
+  const covered = inYear.filter(c => linkFor(c.id)).length
+  const total = inYear.length
 
   return (
     <section className="section-block curriculum-map">
       <div className="section-heading"><div>
         <h2>{bn ? 'NCTB সিলেবাস ম্যাপ' : 'NCTB syllabus map'}</h2>
-        <p>{bn ? 'SSC ২০২৬ — প্রতিটি অধ্যায়, সংক্ষিপ্ত সিলেবাস চিহ্নসহ' : 'SSC 2026 — every chapter, with short-syllabus flags'}</p>
+        <p>{isShortYear
+          ? (bn ? 'SSC ২০২৬ — প্রতিটি অধ্যায়, সংক্ষিপ্ত সিলেবাস চিহ্নসহ' : 'SSC 2026 — every chapter, with short-syllabus flags')
+          : (bn ? `SSC ${bnDigits(activeYear)} — পূর্ণ সিলেবাস: সব অধ্যায় পরীক্ষায় আসবে` : `SSC ${activeYear} — full syllabus: every chapter is examinable`)}</p>
       </div></div>
+      {years.length > 1 && (
+        <div className="filter-row">
+          {years.map(y => (
+            <button key={y} className={`filter-chip ${activeYear === y ? 'selected' : ''}`} onClick={() => setYear(y)} data-testid={`syllabus-year-${y}`}>
+              SSC {bn ? bnDigits(y) : y}
+            </button>))}
+        </div>
+      )}
       <div className="filter-row">
         {data.subjects.map(s => (
           <button key={s.code} className={`filter-chip ${subject === s.code ? 'selected' : ''}`} onClick={() => setSubject(s.code)}>
             {bn ? s.name_bn : s.name_en}
           </button>))}
-        <label className="filter-chip" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        {isShortYear && <label className="filter-chip" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <input type="checkbox" checked={shortOnly} onChange={e => setShortOnly(e.target.checked)} />
           {bn ? 'শুধু সংক্ষিপ্ত সিলেবাস' : 'Short syllabus only'}
-        </label>
+        </label>}
       </div>
       <p className="ai-hint">{bn ? `DIBASALA পাঠ আছে: ${bnDigits(covered)}/${bnDigits(total)} অধ্যায়` : `DIBASALA lessons available: ${covered}/${total} chapters`}</p>
       <div className="mini-course-list">
@@ -81,7 +110,9 @@ export function CurriculumMap({ lang, online, onOpenCourse }: { lang: 'bn' | 'en
               <div className={`mini-icon ${link ? 'green' : 'purple'}`}>{link ? <CheckCircle2 size={17} /> : (bn ? bnDigits(c.chapter_no) : c.chapter_no)}</div>
               <div className="mini-info">
                 <b>{bn ? `অধ্যায় ${bnDigits(c.chapter_no)}: ${c.title_bn}` : `Ch ${c.chapter_no}: ${c.title_en ?? c.title_bn}`}</b>
-                <span>{c.in_short_syllabus ? (bn ? '★ সংক্ষিপ্ত সিলেবাসে আছে' : '★ In short syllabus') : (bn ? 'পূর্ণ সিলেবাস' : 'Full syllabus')}
+                <span>{c.exam_marks ? (bn ? `${bnDigits(c.exam_marks)} নম্বর` : `${c.exam_marks} marks`)
+                  : !isShortYear ? (bn ? 'পরীক্ষায় আসবে' : 'Examinable')
+                  : c.in_short_syllabus ? (bn ? '★ সংক্ষিপ্ত সিলেবাসে আছে' : '★ In short syllabus') : (bn ? 'পূর্ণ সিলেবাস' : 'Full syllabus')}
                   {link ? (bn ? ' · পাঠ প্রস্তুত' : ' · lesson ready') : (bn ? ' · পাঠ তৈরি হচ্ছে' : ' · lesson in production')}</span>
               </div>
               {link && <button className="text-link" onClick={() => onOpenCourse(link.course_slug)}><BookOpen size={14} />{bn ? 'পড়ো' : 'Read'}</button>}
