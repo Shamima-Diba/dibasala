@@ -8,3 +8,9 @@ verify_jwt = true
 # Speaking / Ask / Deep Research. JWT required at the gateway; the function
 # also calls auth.getUser() and all limits are enforced in Postgres.
 verify_jwt = true
+
+[functions.autopilot]
+# Called only by pg_cron via pg_net. No user JWT exists for scheduled jobs, so
+# the gateway check is off; the function rejects any request whose
+# x-autopilot-key doesn't match the secret generated inside the database.
+verify_jwt = false

@@ -13,9 +13,12 @@ import { PwaPrompts } from './components/PwaPrompts'
 // dibashala (free English) and earned Premium are lazy chunks: zero cost until opened.
 const DibashalaHub = lazy(() => import('./features/dibashala/DibashalaHub'))
 const PremiumHub = lazy(() => import('./features/dibashala/PremiumHub'))
+// Admission prep and free research are lazy chunks too.
+const AdmissionHub = lazy(() => import('./features/admission/AdmissionHub'))
+const ResearchHub = lazy(() => import('./features/research/ResearchHub'))
 import {
   Activity, ArrowDownToLine, ArrowRight, Bell, BookOpen, Bookmark,
-  Bot, Brain, Coins, Mic, CheckCircle2, Clock3, Compass, GraduationCap, Home, Languages,
+  Bot, Brain, Coins, Mic, CheckCircle2, Clock3, Compass, FlaskConical, GraduationCap, Home, Languages,
   Map as MapIcon, Menu, Moon, Play, Search, Sparkles, Sun, Target, TrendingUp, Trophy,
   WifiOff, X
 } from 'lucide-react'
@@ -357,6 +360,8 @@ export default function App() {
     { id: 'premium', label: lang === 'bn' ? 'প্রিমিয়াম' : 'Premium', icon: Coins },
     { id: 'review', label: lang === 'bn' ? 'রিভিশন' : 'Review', icon: Brain },
     { id: 'curriculum', label: lang === 'bn' ? 'সিলেবাস' : 'Syllabus', icon: MapIcon },
+    { id: 'admission', label: lang === 'bn' ? 'ভর্তি প্রস্তুতি' : 'Admission', icon: GraduationCap },
+    { id: 'research', label: lang === 'bn' ? 'গবেষণা' : 'Research', icon: FlaskConical },
     { id: 'offline', label: t.offline, icon: ArrowDownToLine },
   ]
 
@@ -989,8 +994,15 @@ export default function App() {
                 : <PremiumHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />}
             </Suspense>
           )}
+          {(active === 'admission' || active === 'research') && (
+            <Suspense fallback={<div className="empty-state"><strong>{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</strong></div>}>
+              {active === 'admission'
+                ? <AdmissionHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />
+                : <ResearchHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />}
+            </Suspense>
+          )}
           {active === 'curriculum' && (
-            <CurriculumMap lang={lang} online={online} onOpenCourse={slug => {
+            <CurriculumMap lang={lang} online={online} userId={userId} onOpenCourse={slug => {
               const course = catalog.find(c => c.slug === slug)
               if (course) void startCourse(course)
             }} />

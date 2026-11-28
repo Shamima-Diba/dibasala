@@ -1,0 +1,68 @@
+name: dependabot-automerge
+
+# Merges Dependabot PATCH updates once every check on the exact head commit
+# has passed. `main` has no branch protection, so GitHub's native
+# auto-merge would merge immediately; this workflow therefore verifies the
+# checks itself and merges with --match-head-commit (a newer, unverified
+# push can never be merged by accident).
+
+on:
+  workflow_run:
+    workflows: [ci, android]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Find the PR and confirm it is a patch-only update
+        id: pr
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number,author,title,headRefOid \
+                 --jq '.[] | select(.author.login == "app/dependabot" or .author.login == "dependabot[bot]")')
+          [ -n "$pr" ] || { echo "no open Dependabot PR for $BRANCH"; exit 0; }
+          num=$(jq -r .number <<<"$pr"); head=$(jq -r .headRefOid <<<"$pr"); title=$(jq -r .title <<<"$pr")
+          [ "$head" = "$SHA" ] || { echo "PR moved on ($head != $SHA); a later run will decide"; exit 0; }
+          # Every "from X.Y.Z to X.Y.W" pair in the title/body must keep X.Y.
+          body=$(gh pr view -R "$REPO" "$num" --json body --jq .body)
+          pairs=$(printf '%s\n%s' "$title" "$body" | grep -oE 'from v?[0-9]+\.[0-9]+\.[0-9]+[^ ]* to v?[0-9]+\.[0-9]+\.[0-9]+' | sort -u || true)
+          [ -n "$pairs" ] || { echo "no version pair found — not auto-merging"; exit 0; }
+          while read -r _ from _ to; do
+            f=${from#v}; t=${to#v}
+            [ "${f%.*}" = "${t%.*}" ] || { echo "non-patch update: $from -> $to"; exit 0; }
+          done <<<"$pairs"
+          echo "number=$num" >> "$GITHUB_OUTPUT"
+      - name: Require every check on the head commit to be green
+        if: steps.pr.outputs.number != ''
+        id: checks
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --jq '.check_runs')
+          total=$(jq length <<<"$runs")
+          bad=$(jq '[.[] | select(.name != "merge") | select(.status != "completed" or (.conclusion | IN("success","skipped","neutral") | not))] | length' <<<"$runs")
+          echo "checks: $total, not green: $bad"
+          if [ "$total" -gt 0 ] && [ "$bad" -eq 0 ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Merge
+        if: steps.checks.outputs.ok == 'true'
+        run: gh pr merge -R "$REPO" "${{ steps.pr.outputs.number }}" --squash --delete-branch --match-head-commit "$SHA"

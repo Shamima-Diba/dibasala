@@ -1,0 +1,59 @@
+name: autopilot-watch
+
+# Independent watchdog for the in-database autopilot (pg_cron + edge
+# function). Reads the public, read-only system_health() RPC daily; opens or
+# updates an "autopilot" issue when anything is degraded and closes it when
+# health recovers. It uses only the publishable key — no secrets needed.
+
+on:
+  schedule:
+    - cron: '30 22 * * *'   # 04:30 Asia/Dhaka, after the 03:00-03:40 autopilot runs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      SUPABASE_URL: https://ruamhcchaeogodsltskw.supabase.co
+      SUPABASE_PUBLISHABLE_KEY: sb_publishable_zQpK1tTzUXCYe17R6e6j9g_Bc4IqZCG
+      SITE: https://dibasala.vercel.app
+    steps:
+      - name: Read system health and site status
+        id: h
+        run: |
+          set -uo pipefail
+          health=$(curl -sS -m 30 --retry 2 -X POST "$SUPABASE_URL/rest/v1/rpc/system_health" \
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" -H "Content-Type: application/json" -d '{}' || echo '{"status":"unreachable"}')
+          jq -e . >/dev/null 2>&1 <<<"$health" || health='{"status":"unreachable"}'
+          site=$(curl -s -o /dev/null -w '%{http_code}' -m 30 --retry 2 "$SITE/" || echo 000)
+          status=$(jq -r '.status // "unreachable"' <<<"$health")
+          [ "$site" = "200" ] || status="site_$site"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          { echo "health<<EOF"; jq . <<<"$health"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          echo "status=$status site=$site"
+      - name: Open, update or close the autopilot issue
+        env:
+          STATUS: ${{ steps.h.outputs.status }}
+          HEALTH: ${{ steps.h.outputs.health }}
+          SITE_CODE: ${{ steps.h.outputs.site }}
+        run: |
+          set -euo pipefail
+          gh label create autopilot -R "$REPO" --color B60205 --description "Autopilot watchdog" 2>/dev/null || true
+          open=$(gh issue list -R "$REPO" --label autopilot --state open --json number --jq '.[0].number // empty')
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          body=$(printf '**Status:** `%s` · site HTTP `%s` · %s\n\n```json\n%s\n```\n\nRun: %s\n\nPlaybook: docs/AUTOPILOT.md' \
+                 "$STATUS" "$SITE_CODE" "$(date -u +%FT%TZ)" "$HEALTH" "$run_url")
+          if [ "$STATUS" = "ok" ] || [ "$STATUS" = "pending_first_run" ]; then
+            [ -n "$open" ] && gh issue close -R "$REPO" "$open" --comment "Recovered: status \`$STATUS\` at $(date -u +%FT%TZ)."
+            exit 0
+          fi
+          if [ -n "$open" ]; then gh issue comment -R "$REPO" "$open" --body "$body"
+          else gh issue create -R "$REPO" --label autopilot --title "Autopilot degraded: $STATUS" --body "$body"; fi

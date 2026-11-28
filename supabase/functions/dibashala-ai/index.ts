@@ -201,6 +201,36 @@ function rpcError(err: { code?: string; message?: string }, h: Record<string, st
  */
 const FALLBACK_MODEL = Deno.env.get('GEMINI_FALLBACK_MODEL')?.trim() || 'gemini-3.5-flash-lite';
 
+/**
+ * Model selection order: autopilot-probed model in app_runtime_config (cached
+ * 5 min per isolate) -> trimmed env secret -> FALLBACK_MODEL. The autopilot
+ * re-probes daily, so a retired model heals itself without a human editing
+ * secrets; callGemini's 404 fallback covers the window in between.
+ */
+type ModelPair = { chat: string; research: string };
+let modelCache: { at: number; value: Partial<ModelPair> } | null = null;
+// deno-lint-ignore no-explicit-any
+async function resolveModels(admin: any): Promise<ModelPair> {
+  const envChat = Deno.env.get('GEMINI_MODEL')?.trim() || '';
+  const envResearch = Deno.env.get('GEMINI_RESEARCH_MODEL')?.trim() || '';
+  if (!modelCache || Date.now() - modelCache.at > 300_000) {
+    const value: Partial<ModelPair> = {};
+    try {
+      const { data } = await admin.from('app_runtime_config').select('key,value')
+        .in('key', ['ai.model.chat', 'ai.model.research']);
+      for (const row of data ?? []) {
+        const m = typeof row?.value?.model === 'string' ? row.value.model.trim() : '';
+        if (!/^gemini-[a-z0-9.-]{1,60}$/.test(m)) continue;   // never trust malformed config
+        if (row.key === 'ai.model.chat') value.chat = m;
+        if (row.key === 'ai.model.research') value.research = m;
+      }
+    } catch { /* config is an optimisation; env/fallback still work */ }
+    modelCache = { at: Date.now(), value };
+  }
+  const chat = modelCache.value.chat || envChat || FALLBACK_MODEL;
+  return { chat, research: modelCache.value.research || envResearch || chat };
+}
+
 async function callGemini(apiKey: string, model: string, body: Record<string, unknown>, timeoutMs: number) {
   const first = await callGeminiOnce(apiKey, model, body, timeoutMs);
   if (!first.ok && first.status === 404 && model !== FALLBACK_MODEL) {
@@ -320,9 +350,7 @@ Deno.serve(async (request: Request) => {
   // (seen in production: "gemini-2.0-flash "), which Google rejects as an
   // invalid model name. Trim everything we read.
   const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
-  const model = Deno.env.get('GEMINI_MODEL')?.trim();
-  const researchModel = Deno.env.get('GEMINI_RESEARCH_MODEL')?.trim() || model;
-  if (!supabaseUrl || !anonKey || !serviceKey || !geminiKey || !model || !researchModel) {
+  if (!supabaseUrl || !anonKey || !serviceKey || !geminiKey) {
     return json({ error: 'AI service is not configured' }, 503, h);
   }
 
@@ -331,6 +359,7 @@ Deno.serve(async (request: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { chat: model, research: researchModel } = await resolveModels(admin);
   const { data: userData, error: userError } = await supabase.auth.getUser();
   if (userError || !userData.user) return json({ error: 'Invalid session' }, 401, h);
   const userId = userData.user.id;
@@ -342,8 +371,12 @@ Deno.serve(async (request: Request) => {
     const { data: reservation, error: resErr } = await supabase.rpc('begin_research', { p_query: query });
     if (resErr) return rpcError(resErr, h);
     const requestId = String(reservation.request_id);
-    const refund = async () => {
-      await admin.rpc('finish_research', { p_request_id: requestId, p_ok: false, p_answer: null, p_sources: [] });
+    // budget=true gives back the daily research allowance too: the failure
+    // was ours. Safety blocks pass false so the filter can't be probed free.
+    const refund = async (budget = true) => {
+      await admin.rpc('finish_research', {
+        p_request_id: requestId, p_ok: false, p_answer: null, p_sources: [], p_refund_budget: budget,
+      });
     };
     try {
       const r = await callGemini(geminiKey, researchModel, {
@@ -358,7 +391,7 @@ Deno.serve(async (request: Request) => {
       if (r.ok && !r.blocked && r.text) {
         ({ answer, sources } = addCitations(r.text, r.raw?.candidates?.[0]?.groundingMetadata));
       } else if (r.ok && r.blocked) {
-        await refund();
+        await refund(false);
         return json({ error: 'blocked', refunded: true }, 422, h);
       } else {
         // Grounding unavailable (free-tier key → 429, or provider error):
@@ -394,7 +427,7 @@ Deno.serve(async (request: Request) => {
           generationConfig: { temperature: 0.2, maxOutputTokens: 1400 },
         }, 30000);
         if (!r2.ok || r2.blocked || !r2.text) {
-          await refund();
+          await refund(!(r2.ok && r2.blocked));
           if (r2.ok && r2.blocked) return json({ error: 'blocked', refunded: true }, 422, h);
           return json({ error: 'research_unavailable', refunded: true }, r2.ok ? 502 : r2.status === 429 ? 429 : 503, h);
         }

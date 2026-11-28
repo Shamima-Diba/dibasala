@@ -30,16 +30,34 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - name: Install (locked)
         run: npm ci
-      - name: Unit tests (offline store, outbox, markdown)
+      - name: Unit tests (offline store, outbox, markdown, admission, research)
         run: npm test
       - name: Typecheck + build (PWA)
         run: npm run build
       - name: Bundle budget (main JS chunk <= 120 KB gzip)
         run: |
-          f=$(ls dist/assets/index-*.js | head -1)
+          # Several chunks are named index-*.js; the entry chunk is the largest.
+          f=$(ls -S dist/assets/index-*.js | head -1)
           size=$(gzip -c "$f" | wc -c)
           echo "main chunk gzip: $size bytes"
           test "$size" -le 122880
+
+  # Edge functions: type-check all three and run the autopilot unit tests.
+  edge:
+    name: edge functions (deno)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      # The repo-root package.json would make Deno expect node_modules; the
+      # functions use npm:/jsr: specifiers resolved from the global cache.
+      - run: echo '{"nodeModulesDir":"none"}' > "$RUNNER_TEMP/deno.json"
+      - name: Type-check
+        run: deno check --no-lock --config "$RUNNER_TEMP/deno.json" supabase/functions/*/index.ts
+      - name: Autopilot unit tests
+        run: deno test --no-lock --config "$RUNNER_TEMP/deno.json" supabase/functions/autopilot/
 
   # Real end-to-end offline journey against the live Supabase project.
   # Runs only when a dedicated QA account is configured as repo secrets
