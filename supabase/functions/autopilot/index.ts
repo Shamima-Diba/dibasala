@@ -39,17 +39,19 @@ const json = (body: unknown, status = 200) =>
 
 // ---------------------------------------------------------------- models
 
-async function probe(key: string, model: string): Promise<boolean> {
+/** Probe a model with a 1-token-ish call. Returns the HTTP status (0 = network/timeout). */
+async function probe(key: string, model: string): Promise<number> {
   try {
     const r = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }], generationConfig: { maxOutputTokens: 5 } }),
-      signal: AbortSignal.timeout(15000),
+      // No tiny maxOutputTokens: thinking models can spend it all on thoughts.
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }] }),
+      signal: AbortSignal.timeout(20000),
     });
     await r.body?.cancel();
-    return r.ok;
-  } catch { return false; }
+    return r.status;
+  } catch { return 0; }
 }
 
 async function taskModels(admin: Admin, key: string): Promise<RunResult> {
@@ -67,8 +69,9 @@ async function taskModels(admin: Admin, key: string): Promise<RunResult> {
   for (const [role, prefer] of [['chat', 'flash-lite'], ['research', 'flash']] as const) {
     const ranked = rankModels(names, prefer).slice(0, 4);
     let picked: string | null = null;
-    for (const m of ranked) { if (await probe(key, m)) { picked = m; break; } }
-    detail[role] = { candidates: ranked, picked };
+    const probes: Record<string, number> = {};
+    for (const m of ranked) { probes[m] = await probe(key, m); if (probes[m] === 200) { picked = m; break; } }
+    detail[role] = { candidates: ranked, picked, probes };
     if (!picked) continue;   // keep yesterday's working value rather than guessing
     const { error } = await admin.from('app_runtime_config').upsert({
       key: `ai.model.${role}`, value: { model: picked, probed_at: new Date().toISOString(), candidates: ranked },
