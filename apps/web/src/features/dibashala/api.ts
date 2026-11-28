@@ -7,7 +7,7 @@ import { SUPABASE_KEY, SUPABASE_URL, supabase } from '../../lib/supabase'
 export type Correction = { needed: boolean; you_said: string; better: string; tip_bn: string }
 export type SpeakingReply = { reply: string; correction: Correction; new_words: { word: string; meaning_bn: string }[]; conversation_id: string | null; user_turns: number; saved: boolean }
 export type AskReply = { answer: string; conversation_id: string | null }
-export type ResearchReply = { request_id: string; answer: string; sources: { title: string; uri: string }[]; cost: number; balance: number }
+export type ResearchReply = { request_id: string; answer: string; sources: { title: string; uri: string }[]; engine?: 'google_search' | 'wikipedia'; cost: number; balance: number }
 export type Wallet = {
   balance: number; lifetime_earned: number; earned_today: number; daily_earn_cap: number
   tier: 'starter' | 'bronze' | 'silver' | 'gold'; next_tier_at: number | null; research_cost: number; research_left_today: number

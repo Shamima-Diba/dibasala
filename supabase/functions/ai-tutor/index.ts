@@ -132,8 +132,9 @@ Deno.serve(async (request: Request) => {
     try { publishableKey = JSON.parse(keySet).default ?? ''; } catch { /* configuration check below */ }
   }
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
-  const model = Deno.env.get('GEMINI_MODEL');
+  // Trim: a trailing space in the GEMINI_MODEL secret makes Google reject the model name.
+  const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+  const model = Deno.env.get('GEMINI_MODEL')?.trim();
   if (!supabaseUrl || !publishableKey || !geminiApiKey || !model) {
     return jsonResponse({ error: 'AI service is not configured' }, 503, cors);
   }

@@ -68,7 +68,7 @@ Scenario: ${scenario}
 Rules:
 1. Stay in the scenario. Reply in simple, natural English (max 45 words) and ALWAYS end with exactly one short follow-up question so the learner keeps speaking.
 2. Use words a Class 8 student knows. Use Bangladeshi context (names like Rahim, Nusrat; places like bazar, upazila, Padma).
-3. Correction: if the learner's sentence has a clear grammar or word-choice error, set correction.needed=true, copy the wrong part to you_said, give the corrected sentence in better, and a one-line tip in simple Bangla in tip_bn. Ignore tiny issues; never correct more than one thing per turn. If fine, needed=false and leave the other fields empty.
+3. Correction (fill it BEFORE writing your reply): in correction.better write the learner's whole sentence rewritten with its single most important grammar or word-choice error fixed (for example "I go to school yesterday" -> "I went to school yesterday."). If the sentence is already correct, copy it unchanged into better and leave tip_bn empty. tip_bn: one short line in simple Bangla explaining the rule (for example "গতকালের কথা, তাই go-এর past form went হবে।"). Never put explanations inside better. Ignore punctuation and capital letters.
 4. new_words: up to 3 useful words from YOUR reply with short Bangla meanings.
 5. If the learner writes in Bangla, gently answer in English and help them say it in English.
 ${COMMON_RULES}`;
@@ -90,6 +90,56 @@ Write the answer in the SAME language as the question (default simple Bangla), s
 ## শিক্ষার্থীদের জন্য টিপস (how to use this in study/exams)
 Be factual, mention when sources disagree, never invent facts or URLs. Max ~450 words.
 ${COMMON_RULES}`;
+
+/**
+ * Open-content retrieval used when Google Search grounding is unavailable
+ * (it is paid-tier only on the Gemini API). Wikipedia's API is free,
+ * CC BY-SA licensed and has good Bangla coverage. Bangla queries search
+ * bn.wikipedia first, then en; Latin queries search en only.
+ * Returns up to 5 numbered sources with plain-text intros (≤ 1,800 chars each).
+ */
+async function wikiSources(terms: { lang: 'bn' | 'en'; q: string }[]): Promise<{ title: string; uri: string; extract: string }[]> {
+  const out: { title: string; uri: string; extract: string }[] = [];
+  const seen = new Set<string>();
+  for (const { lang, q: query } of terms) {
+    if (out.length >= 5 || !query) continue;
+    const u = new URL(`https://${lang}.wikipedia.org/w/api.php`);
+    for (const [k, v] of Object.entries({
+      action: 'query', format: 'json', formatversion: '2', generator: 'search', gsrsearch: query.slice(0, 300),
+      gsrlimit: '3', prop: 'extracts|info', exintro: '1', explaintext: '1', exlimit: '4', inprop: 'url',
+    })) u.searchParams.set(k, v);
+    try {
+      const res = await fetch(u, {
+        headers: { 'User-Agent': 'dibashala/1.0 (https://dibasala.vercel.app; free learning app for Bangladeshi students)' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) continue;
+      // deno-lint-ignore no-explicit-any
+      const data: any = await res.json();
+      // deno-lint-ignore no-explicit-any
+      const pages: any[] = Array.isArray(data?.query?.pages) ? data.query.pages : [];
+      pages.sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+      for (const pg of pages) {
+        const extract = String(pg?.extract ?? '').trim();
+        if (extract.length < 80 || out.length >= 5 || seen.has(String(pg.fullurl))) continue;
+        seen.add(String(pg.fullurl));
+        out.push({ title: String(pg.title).slice(0, 200), uri: String(pg.fullurl ?? ''), extract: extract.slice(0, 1800) });
+      }
+    } catch { /* one language failing must not sink the other */ }
+  }
+  return out;
+}
+
+const OPEN_RESEARCH_PROMPT = `You are "dibashala Deep Research", a careful research assistant for Bangladeshi students (Class 6-12).
+You are given numbered SOURCES (Wikipedia extracts). Answer ONLY from them and cite with ASCII digits like [1] or [2][3] right after each claim (never Bangla digits inside brackets).
+If the sources do not cover part of the question, say so plainly instead of guessing.
+Write in the SAME language as the question (default simple Bangla), structured as:
+## সংক্ষিপ্ত উত্তর (2-3 sentences)
+## বিস্তারিত (key points)
+## শিক্ষার্থীদের জন্য টিপস
+Max ~400 words. Do not write a source list; the app shows it.
+${COMMON_RULES}`;
+
 
 type GeminiPart = { text?: string };
 type GeminiContent = { role: 'user' | 'model'; parts: GeminiPart[] };
@@ -143,7 +193,24 @@ function rpcError(err: { code?: string; message?: string }, h: Record<string, st
   return json({ error: 'Unable to verify AI usage limit' }, 503, h);
 }
 
+/**
+ * Used when the configured model has been retired (Google returns 404, as
+ * happened to gemini-2.0-flash). Flash-Lite is the cheapest current tier,
+ * which matters for a service that is free to every student. Override with
+ * the GEMINI_FALLBACK_MODEL secret.
+ */
+const FALLBACK_MODEL = Deno.env.get('GEMINI_FALLBACK_MODEL')?.trim() || 'gemini-3.5-flash-lite';
+
 async function callGemini(apiKey: string, model: string, body: Record<string, unknown>, timeoutMs: number) {
+  const first = await callGeminiOnce(apiKey, model, body, timeoutMs);
+  if (!first.ok && first.status === 404 && model !== FALLBACK_MODEL) {
+    console.warn(`model ${model} unavailable; falling back to ${FALLBACK_MODEL}. Update the GEMINI_MODEL secret.`);
+    return callGeminiOnce(apiKey, FALLBACK_MODEL, body, timeoutMs);
+  }
+  return first;
+}
+
+async function callGeminiOnce(apiKey: string, model: string, body: Record<string, unknown>, timeoutMs: number) {
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
@@ -153,7 +220,13 @@ async function callGemini(apiKey: string, model: string, body: Record<string, un
       signal: AbortSignal.timeout(timeoutMs),
     },
   );
-  if (!res.ok) return { ok: false as const, status: res.status };
+  if (!res.ok) {
+    // Log provider status + a short error excerpt (never the key or the prompt)
+    // so operators can tell quota (429), bad model (404) and key (400/403) apart.
+    const detail = (await res.text().catch(() => '')).slice(0, 300).replace(/\s+/g, ' ');
+    console.error(`gemini ${model} -> ${res.status}: ${detail}`);
+    return { ok: false as const, status: res.status };
+  }
   // deno-lint-ignore no-explicit-any
   const result: any = await res.json();
   const blocked = Boolean(result?.promptFeedback?.blockReason) || result?.candidates?.[0]?.finishReason === 'SAFETY';
@@ -243,9 +316,12 @@ Deno.serve(async (request: Request) => {
   const keySet = Deno.env.get('SUPABASE_PUBLISHABLE_KEYS');
   if (!anonKey && keySet) { try { anonKey = JSON.parse(keySet).default ?? ''; } catch { /* checked below */ } }
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  const geminiKey = Deno.env.get('GEMINI_API_KEY');
-  const model = Deno.env.get('GEMINI_MODEL');
-  const researchModel = Deno.env.get('GEMINI_RESEARCH_MODEL') || model;
+  // Secrets pasted into the dashboard often carry stray spaces/newlines
+  // (seen in production: "gemini-2.0-flash "), which Google rejects as an
+  // invalid model name. Trim everything we read.
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+  const model = Deno.env.get('GEMINI_MODEL')?.trim();
+  const researchModel = Deno.env.get('GEMINI_RESEARCH_MODEL')?.trim() || model;
   if (!supabaseUrl || !anonKey || !serviceKey || !geminiKey || !model || !researchModel) {
     return json({ error: 'AI service is not configured' }, 503, h);
   }
@@ -276,17 +352,60 @@ Deno.serve(async (request: Request) => {
         tools: [{ google_search: {} }],
         generationConfig: { temperature: 0.2, maxOutputTokens: 1400 },
       }, 45000);
-      if (!r.ok || r.blocked || !r.text) {
+      let answer: string;
+      let sources: { title: string; uri: string }[];
+      let engine = 'google_search';
+      if (r.ok && !r.blocked && r.text) {
+        ({ answer, sources } = addCitations(r.text, r.raw?.candidates?.[0]?.groundingMetadata));
+      } else if (r.ok && r.blocked) {
         await refund();
-        if (r.ok && r.blocked) return json({ error: 'blocked', refunded: true }, 422, h);
-        return json({ error: 'research_unavailable', refunded: true }, r.ok ? 502 : r.status === 429 ? 429 : 503, h);
+        return json({ error: 'blocked', refunded: true }, 422, h);
+      } else {
+        // Grounding unavailable (free-tier key → 429, or provider error):
+        // retrieve open Wikipedia sources and answer from them instead.
+        engine = 'wikipedia';
+        // Full questions search poorly ("পদ্মা সেতু কেন…" missed the Padma
+        // Bridge article), so first ask the model for encyclopedia-style
+        // search terms in both languages. Falls back to the raw query.
+        const terms: { lang: 'bn' | 'en'; q: string }[] = [];
+        const kw = await callGemini(geminiKey, model, {
+          contents: [{ role: 'user', parts: [{ text: `Give Wikipedia search terms (the main topic's article title, 1-4 words) for this student question, in Bangla and in English.\nQuestion: ${query}` }] }],
+          generationConfig: {
+            temperature: 0, maxOutputTokens: 80, responseMimeType: 'application/json',
+            responseSchema: { type: 'OBJECT', properties: { bn: { type: 'STRING' }, en: { type: 'STRING' } }, required: ['bn', 'en'] },
+          },
+        }, 8000).catch(() => null);
+        if (kw?.ok && kw.text) {
+          try {
+            const k = JSON.parse(kw.text);
+            const bnFirst = /[\u0980-\u09FF]/.test(query);
+            const bn = { lang: 'bn' as const, q: String(k.bn ?? '').slice(0, 80) };
+            const en = { lang: 'en' as const, q: String(k.en ?? '').slice(0, 80) };
+            terms.push(...(bnFirst ? [bn, en] : [en, bn]));
+          } catch { /* fall through to the raw query */ }
+        }
+        terms.push({ lang: /[\u0980-\u09FF]/.test(query) ? 'bn' : 'en', q: query.slice(0, 300) });
+        const docs = await wikiSources(terms);
+        if (docs.length === 0) { await refund(); return json({ error: 'no_sources', refunded: true }, 502, h); }
+        const ctx = docs.map((d, i) => `[${i + 1}] ${d.title}\n${d.extract}`).join('\n\n');
+        const r2 = await callGemini(geminiKey, model, {
+          systemInstruction: { parts: [{ text: OPEN_RESEARCH_PROMPT }] },
+          contents: [{ role: 'user', parts: [{ text: `SOURCES:\n${ctx}\n\nQUESTION: ${query}\n\nANSWER LANGUAGE: ${/[\u0980-\u09FF]/.test(query) ? 'Bangla' : 'English (keep the same three headings, translated to English)'}` }] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 1400 },
+        }, 30000);
+        if (!r2.ok || r2.blocked || !r2.text) {
+          await refund();
+          if (r2.ok && r2.blocked) return json({ error: 'blocked', refunded: true }, 422, h);
+          return json({ error: 'research_unavailable', refunded: true }, r2.ok ? 502 : r2.status === 429 ? 429 : 503, h);
+        }
+        answer = r2.text;
+        sources = docs.map(({ title, uri }) => ({ title, uri }));
       }
-      const { answer, sources } = addCitations(r.text, r.raw?.candidates?.[0]?.groundingMetadata);
       const { error: finErr } = await admin.rpc('finish_research', {
         p_request_id: requestId, p_ok: true, p_answer: answer, p_sources: sources,
       });
       if (finErr) { await refund(); return json({ error: 'research_unavailable', refunded: true }, 503, h); }
-      return json({ request_id: requestId, answer, sources, cost: reservation.cost, balance: reservation.balance }, 200, h);
+      return json({ request_id: requestId, answer, sources, engine, cost: reservation.cost, balance: reservation.balance }, 200, h);
     } catch {
       await refund().catch(() => undefined);
       return json({ error: 'research_unavailable', refunded: true }, 503, h);
@@ -313,18 +432,24 @@ Deno.serve(async (request: Request) => {
       responseSchema: {
         type: 'OBJECT',
         properties: {
-          reply: { type: 'STRING' },
+          // Correction first so the model analyses the learner's sentence
+          // before it writes the chat reply. `needed` is derived on the
+          // server (better ≠ what the learner said): small models are
+          // unreliable at setting a boolean that matches their own rewrite.
           correction: {
             type: 'OBJECT',
-            properties: { needed: { type: 'BOOLEAN' }, you_said: { type: 'STRING' }, better: { type: 'STRING' }, tip_bn: { type: 'STRING' } },
-            required: ['needed'],
+            properties: { better: { type: 'STRING' }, tip_bn: { type: 'STRING' } },
+            required: ['better'],
+            propertyOrdering: ['better', 'tip_bn'],
           },
+          reply: { type: 'STRING' },
           new_words: {
             type: 'ARRAY',
             items: { type: 'OBJECT', properties: { word: { type: 'STRING' }, meaning_bn: { type: 'STRING' } }, required: ['word', 'meaning_bn'] },
           },
         },
-        required: ['reply', 'correction'],
+        required: ['correction', 'reply'],
+        propertyOrdering: ['correction', 'reply', 'new_words'],
       },
     }
     : { temperature: 0.3, maxOutputTokens: 900 };
@@ -352,11 +477,17 @@ Deno.serve(async (request: Request) => {
       const parsed = JSON.parse(r.text);
       reply = String(parsed.reply ?? '').trim().slice(0, 600);
       const c = parsed.correction ?? {};
+      const better = String(c.better ?? '').trim().slice(0, 300);
+      // Compare ignoring case, punctuation and spacing (speech transcripts have none).
+      const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, '').replace(/\s+/g, ' ').trim();
+      // A real fix is a sentence of similar length; reject explanations that leaked into `better`.
+      const plausible = better.length > 0 && better.length <= text.length * 2 + 20;
+      const needed = plausible && norm(better) !== norm(text);
       correction = {
-        needed: c.needed === true && Boolean(c.better),
-        you_said: String(c.you_said ?? '').slice(0, 300),
-        better: String(c.better ?? '').slice(0, 300),
-        tip_bn: String(c.tip_bn ?? '').slice(0, 300),
+        needed,
+        you_said: needed ? text.slice(0, 300) : '',
+        better: needed ? better : '',
+        tip_bn: needed ? String(c.tip_bn ?? '').trim().slice(0, 300) : '',
       };
       newWords = (Array.isArray(parsed.new_words) ? parsed.new_words : []).slice(0, 3)
         .map((w: { word?: unknown; meaning_bn?: unknown }) => ({ word: String(w.word ?? '').slice(0, 40), meaning_bn: String(w.meaning_bn ?? '').slice(0, 80) }))

@@ -120,6 +120,9 @@ function ResearchView({ answer, sources, bn }: { answer: string; sources: { titl
           ))}
         </ol>
       )}
+      {sources.some((s) => /\.wikipedia\.org\//.test(s.uri)) && (
+        <small className="ai-hint">{bn ? 'উইকিপিডিয়ার লেখা CC BY-SA 4.0 লাইসেন্সে ব্যবহৃত।' : 'Wikipedia text used under CC BY-SA 4.0.'}</small>
+      )}
       <small className="ai-hint">{bn ? 'AI ভুল করতে পারে — গুরুত্বপূর্ণ তথ্য সূত্র খুলে যাচাই করো।' : 'AI can be wrong — open the sources to verify important facts.'}</small>
     </article>
   )

@@ -13,7 +13,8 @@ Status: implemented on branch `feat/dibashala-english-tokens-ssc2027` (29 Nov 20
 | SSC 2027 syllabus | **Full syllabus** (no short syllabus) | [teachers.gov.bd](https://www.teachers.gov.bd/blog/details/821329) |
 | English 1st paper | Reading 70 + Writing 30 (story completion 15, dialogue 15) | [EngNook marks distribution](https://engnook.com/ssc-2027-english-marks-distribution-1st-2nd-paper/) |
 | English 2nd paper | Grammar 60 + Writing 40 (paragraph 10, letter/e-mail 10, composition 20) | [Rajshahi Board PDF](https://file-rajshahi.portal.gov.bd/uploads/d041f3af-e26a-44b2-bd6a-ec4f3ebb0a4f/677/e03/2b1/677e032b106b4097441001.pdf) |
-| Google Search grounding cost | 5,000 grounded prompts/month free on Gemini 3 models, then $14 per 1,000 | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) |
+| Google Search grounding cost | **Not available on the free tier.** Paid tier: 5,000 requests/month free (shared across Gemini 3+), then $14 per 1,000 | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) |
+| `gemini-2.0-flash` | Shut down; current cheapest tier is `gemini-3.5-flash-lite` ($0.30 / $2.50 per 1M tokens on paid tier, free on free tier) | [Gemini models](https://ai.google.dev/gemini-api/docs/models) |
 | On-device Web Speech recognition | `processLocally` needs a downloaded language pack and is not supported on Android | [MDN processLocally](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/processLocally), [MDN compat data](https://github.com/mdn/browser-compat-data/pull/27901) |
 
 ## 2. Challenging the brief
@@ -56,7 +57,7 @@ Security properties are proven by `supabase/tests/dibashala_tokens_research.sql`
 |---|---|---|---|---|
 | speaking | 80 turns | 20,000 | Flash-class, about 600 tokens per turn | text only |
 | ask | 40 | 10,000 | Flash-class, about 1,200 tokens | |
-| research | 5 (and token-gated) | **150** | Flash + Google Search | 150 × 30 = 4,500/month, under the 5,000 free grounded prompts |
+| research | 5 (and token-gated) | **150** | Google Search grounding when the key is paid-tier; otherwise **open retrieval from Wikipedia (bn + en, CC BY-SA)** + Flash-Lite | 150 × 30 = 4,500/month, under the 5,000 free grounded requests |
 
 Limits are rows in `ai_limits`. An operator can raise them with one `update` and no deploy. If a request is refused, nothing is counted, because the transaction rolls back.
 
@@ -67,6 +68,16 @@ Limits are rows in `ai_limits`. An operator can raise them with one `update` and
 - **Planner:** the countdown uses Asia/Dhaka calendar days. Phases are foundation (more than 90 days left), practice, then revision (30 days or fewer). "Today's focus" uses smooth weighted round-robin, so items with more marks come up proportionally more often. The planner is deterministic and works offline.
 - **Course `dibashala-ssc-english-2nd`:** 6 lessons covering right form of verbs, tag questions, prepositions, connectors, changing sentences and suffix/prefix, with 36 MCQs. It reuses offline bundles, server grading and spaced review cards.
 
+### 4.1 Research engine (open-source first)
+
+1. The function first tries Gemini with Google Search grounding.
+2. If that is unavailable, the fallback runs. On a free-tier key this returns 429. The fallback works in three steps:
+   1. The model extracts Wikipedia search terms in Bangla and in English.
+   2. The free MediaWiki API returns up to 5 article intros.
+   3. The model answers only from those intros, with `[n]` citations, in the language of the question.
+3. The response reports `engine: google_search | wikipedia`. The app shows the source list and the CC BY-SA notice.
+4. Measured live: about 5.5 s per answer, with no search spend.
+
 ## 6. Long-term roadmap and funding (owner decisions)
 
 1. Write lessons for the remaining 2nd-paper items: gap filling with clues, substitution table, punctuation, paragraph, letter and composition. Also write 1st-paper reading strategies and model tests.
@@ -75,6 +86,26 @@ Limits are rows in `ai_limits`. An operator can raise them with one `update` and
 4. Funding: apply for Google for Nonprofits / Google.org credits, a2i (Aspire to Innovate), UNICEF/BRAC EdTech partnerships, and telco zero-rating. The caps in `ai_limits` scale linearly with any credits obtained.
 5. Retire the unused paid-billing code. Plans are deactivated by this migration; close PR #12 (SSLCOMMERZ) and remove the `billing` and `premium-code` edge functions once confirmed.
 
-## 7. Proof
+## 7. Proof (production, 28 Nov 2026)
 
-See the PR description for the outputs from the live run.
+These are live runs against project `ruamhcchaeogodsltskw` with a temporary QA learner. The learner was deleted afterwards and its residual rows checked at 0.
+
+- **Migration and tests:** migration applied. `dibashala_tokens_research.sql` against live data: `ALL DIBASHALA CHECKS PASSED`. The security advisor reports 0 ERROR findings.
+- **Auth:** a request without a JWT gets 401.
+- **Speaking:** 4 turns, 3.4–4.2 s each, all saved.
+  - Example: "I go to school yesterday by bus" was corrected to "I went to school yesterday by bus", with the tip "গতকালের কথা, তাই go-এর past form went হবে।"
+  - `complete_speaking_session` returned `awarded` (+10 XP, +2 tokens), then `already_awarded` on the second call.
+- **Ask:** a Bangla question about present perfect vs past simple got a structured Bangla answer in 6.1 s.
+- **Research:**
+  - "পদ্মা সেতু কেন বাংলাদেশের অর্থনীতির জন্য গুরুত্বপূর্ণ?" was answered in Bangla in 5.6 s, citing the Padma Bridge articles on bn and en Wikipedia. The balance went from 39 to 24.
+  - The English question "What caused the Language Movement of 1952?" was answered in English with 5 sources.
+  - With a balance of 9, the next request got 402 `insufficient_tokens`.
+  - At the 5/day user cap the response was 429 `user_limit`.
+  - Every provider failure gave an exact refund in the ledger (`spend_research -15` / `refund_research +15`).
+- **Abuse checks:** forging a `token_ledger` insert returned 403. `consume_ai_budget('research')` from the client returned 400 `bucket not allowed`. `finish_research` is not exposed to clients (404).
+
+### 7.1 Issues found live and fixed
+
+1. **`GEMINI_MODEL` secret:** it was `"gemini-2.0-flash "`, with a trailing space and a model that has been shut down. The function now trims env values and falls back to `gemini-3.5-flash-lite` on a 404. **Owner action:** set the `GEMINI_MODEL` secret to `gemini-3.5-flash-lite`. This also fixes the Phase 1 `ai-tutor`, which reads the same secret.
+2. **Correction quality:** the small model set `needed=false` while still writing a correction. The schema now asks only for the rewritten sentence, and `needed` is derived on the server.
+3. **Search grounding:** unavailable on the free tier, so the Wikipedia fallback was added (Section 4.1).
