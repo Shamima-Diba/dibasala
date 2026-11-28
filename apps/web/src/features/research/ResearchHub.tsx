@@ -9,6 +9,8 @@
  */
 import { useEffect, useState, type FormEvent } from 'react'
 import { BookMarked, Copy, ExternalLink, GraduationCap, Languages, Loader2, Search, ShieldCheck } from 'lucide-react'
+import { friendlyError } from '../../lib/i18n'
+import { Skeleton } from '../../components/Skeleton'
 import { supabase } from '../../lib/supabase'
 import { askAiTutor } from '../../lib/aiTutor'
 import { Markdown } from '../../lib/markdown'
@@ -105,7 +107,7 @@ function ArticleCard({ bn, a, userId, online, onSignIn }: { bn: boolean; a: Arti
         { timeoutMs: 30_000 })
       setExplain(r.answer)
     } catch (e) {
-      setError((e as Error).message || (bn ? 'ব্যাখ্যা পাওয়া যায়নি।' : 'Could not explain.'))
+      setError(friendlyError(e, bn))
     } finally { setBusy(false) }
   }
 
@@ -134,10 +136,10 @@ function PlatformsTab({ bn, online }: { bn: boolean; online: boolean }) {
   useEffect(() => {
     if (!supabase) return
     void supabase.from('free_resources').select('slug, category, name_bn, name_en, url, description_bn, description_en').eq('active', true).order('sort')
-      .then(({ data, error: e }) => { if (e) setError(e.message); else setItems(data as Resource[]) })
+      .then(({ data, error: e }) => { if (e) setError(friendlyError(e, bn)); else setItems(data as Resource[]) })
   }, [online])
   if (error) return <p className="dib-error">{error}</p>
-  if (!items) return <p className="ai-hint">{bn ? 'লোড হচ্ছে…' : 'Loading…'}</p>
+  if (!items) return <Skeleton lines={4} label={bn ? 'লোড হচ্ছে' : 'Loading'} />
   const groups = [...new Set(items.map(i => i.category))]
   return (
     <>

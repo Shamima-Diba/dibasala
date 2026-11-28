@@ -10,18 +10,39 @@ import { OfflineCenter } from './components/OfflineCenter'
 import { ReviewSession } from './components/ReviewSession'
 import { CurriculumMap } from './components/CurriculumMap'
 import { PwaPrompts } from './components/PwaPrompts'
+import { ScreenSkeleton, Skeleton } from './components/Skeleton'
+import { friendlyError, isNetworkFailure, num } from './lib/i18n'
+import { usePrefs } from './lib/prefs'
+import { daysUntil } from './features/dibashala/sscPlan'
+import type { LegalId } from './features/legal/content'
+import type { CqFocus } from './features/cq/CQPractice'
 // dibashala (free English) and earned Premium are lazy chunks: zero cost until opened.
 const DibashalaHub = lazy(() => import('./features/dibashala/DibashalaHub'))
 const PremiumHub = lazy(() => import('./features/dibashala/PremiumHub'))
 // Admission prep and free research are lazy chunks too.
 const AdmissionHub = lazy(() => import('./features/admission/AdmissionHub'))
 const ResearchHub = lazy(() => import('./features/research/ResearchHub'))
+// Profile, legal pages, creative questions and the teacher queue: lazy, precached for offline.
+const ProfileScreen = lazy(() => import('./features/profile/ProfileScreen'))
+const CQPractice = lazy(() => import('./features/cq/CQPractice'))
+const LegalCenter = lazy(() => import('./features/legal/LegalCenter').then(m => ({ default: m.LegalCenter })))
+const ReviewQueue = lazy(() => import('./features/admission/ReviewQueue').then(m => ({ default: m.ReviewQueue })))
 import {
-  Activity, ArrowDownToLine, ArrowRight, Bell, BookOpen, Bookmark,
-  Bot, Brain, Coins, Mic, CheckCircle2, Clock3, Compass, FlaskConical, GraduationCap, Home, Languages,
-  Map as MapIcon, Menu, Moon, Play, Search, Sparkles, Sun, Target, TrendingUp, Trophy,
-  WifiOff, X
+  ArrowDownToLine, ArrowRight, BookOpen, Bookmark, Bot, Brain, CalendarClock, ClipboardCheck, Coins, Mic,
+  CheckCircle2, Compass, Flame, FlaskConical, GraduationCap, Home, Languages, Map as MapIcon, Menu,
+  PenLine, Play, Search, Sparkles, Target, TrendingUp, Trophy, UserRound, WifiOff, X, Zap
 } from 'lucide-react'
+
+/** Screens reachable by hash route (#/id or #/legal/privacy). */
+const SCREENS = ['home', 'learn', 'library', 'progress', 'offline', 'review', 'dibashala', 'premium', 'curriculum',
+  'admission', 'research', 'cq', 'practice', 'profile', 'legal', 'teacher'] as const
+type Screen = typeof SCREENS[number]
+function parseHash(hash: string): { screen: Screen; sub: string | null } {
+  const [id, sub] = hash.replace(/^#\/?/, '').split('/')
+  return (SCREENS as readonly string[]).includes(id) ? { screen: id as Screen, sub: sub || null } : { screen: 'home', sub: null }
+}
+/** SSC 2027 theory exams start 14 March 2027 (Dhaka Education Board routine). */
+const SSC_2027_START = '2027-03-14'
 
 type Course = {
   id: number
@@ -45,17 +66,17 @@ const COURSES: Course[] = [
 ]
 
 const bn = {
-  home: 'হোম', learn: 'শিখুন', library: 'লাইব্রেরি', progress: 'অগ্রগতি', offline: 'অফলাইন',
-  greeting: 'আবার স্বাগতম! 👋', sub: 'আজ একটু একটু করে এগিয়ে যাওয়াই বড় সাফল্য।',
-  search: 'কী শিখতে চাও? বিষয় বা কোর্স খুঁজুন', continue: 'পড়াশোনা চালিয়ে যাও', seeAll: 'সব দেখুন',
+  home: 'হোম', learn: 'শেখো', library: 'লাইব্রেরি', progress: 'অগ্রগতি', offline: 'অফলাইন',
+  greeting: 'আবার স্বাগতম', sub: 'আজ একটু একটু করে এগিয়ে যাওয়াই বড় সাফল্য।',
+  search: 'কী শিখতে চাও? বিষয় বা কোর্স খুঁজুন', continue: 'পড়াশোনা চালিয়ে যাও', seeAll: 'সব দেখো',
   today: 'আজকের লক্ষ্য', minutes: 'মিনিট পড়া', streak: 'ধারাবাহিকতা', completed: 'সম্পন্ন পাঠ',
   recommended: 'তোমার জন্য সাজেস্ট', all: 'সব', math: 'গণিত', science: 'বিজ্ঞান', english: 'ইংরেজি', social: 'সমাজ',
   start: 'শুরু করো', resume: 'চালিয়ে যাও', free: 'সম্পূর্ণ ফ্রি', noResults: 'কোনো কোর্স পাওয়া যায়নি',
   offlineNote: 'কম নেটেও শেখা চলবে', offlineSub: 'পছন্দের পাঠ আগে থেকে সেভ করে রাখো।',
   quick: 'দ্রুত কাজ', quiz: 'আজকের কুইজ', notes: 'সংরক্ষিত নোট', plan: 'সাপ্তাহিক প্ল্যান',
-  todayPlan: 'আজকের পরিকল্পনা', task1: 'বীজগণিতের ১টি ভিডিও', task2: '১০টি MCQ', task3: 'আগের পাঠ রিভিশন',
+  todayPlan: 'আজকের পরিকল্পনা', task1: '১টি পাঠ পড়ো', task2: '১টি কুইজ দাও', task3: '১টি সৃজনশীল প্রশ্ন লেখো',
   aiTutor: 'AI টিউটর', askAi: 'AI-কে জিজ্ঞাসা করো', aiPlaceholder: 'যেকোনো বিষয় জিজ্ঞাসা করো...',
-  aiHint: 'Gemini Edge Function দিয়ে উত্তর আসবে। Secrets সেট করুন।', send: 'পাঠাও',
+  send: 'পাঠাও',
   dark: 'ডার্ক', light: 'লাইট', saved: 'সংরক্ষিত', done: 'সম্পন্ন'
 }
 
@@ -66,35 +87,29 @@ type QuizReview = { question_id: string; correct_option_id: string; explanation_
 type QuizResult = { attempt_id: string; correct_count: number; total_count: number; score_percent: number; passed: boolean; review: QuizReview[]; replayed?: boolean; xp_awarded?: number }
 type LearningSummary = { xp: number; current_streak: number; longest_streak: number; due_reviews: number; total_review_cards: number; mastered_cards: number; quiz_attempts: number }
 
-/** Network failures (vs. server-side validation errors) are queued for later sync. */
-function isNetworkFailure(error: unknown): boolean {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
-  const message = (error as { message?: string })?.message ?? ''
-  return error instanceof TypeError || /Failed to fetch|NetworkError|Load failed|network/i.test(message)
-}
 
 /** Build the catalog from downloaded bundles when the backend is unreachable. */
 function catalogFromBundles(bundles: StoredBundle[]): Course[] {
   return bundles.map((b, index) => ({
     id: index + 1, dbId: b.course.id, slug: b.course.slug, title: b.course.title_bn,
-    subject: b.course.subject || 'অন্যান্য', grade: `${b.course.grade_level ?? 9}ম শ্রেণি`,
+    subject: b.course.subject || 'অন্যান্য', grade: `${num(true, b.course.grade_level ?? 9)}ম শ্রেণি`,
     lessons: b.lessons.length, progress: 0, color: 'blue', icon: '📘',
-    duration: `${b.lessons.length}টি পাঠ`,
+    duration: `${num(true, b.lessons.length)}টি পাঠ`,
   }))
 }
 
 const en = {
   home: 'Home', learn: 'Explore', library: 'Library', progress: 'Progress', offline: 'Offline',
-  greeting: 'Welcome back! 👋', sub: 'Small steps every day lead to big progress.',
+  greeting: 'Welcome back', sub: 'Small steps every day lead to big progress.',
   search: 'What do you want to learn?', continue: 'Continue learning', seeAll: 'See all',
   today: "Today's goal", minutes: 'Minutes', streak: 'Streak', completed: 'Completed',
   recommended: 'Recommended', all: 'All', math: 'Math', science: 'Science', english: 'English', social: 'Social',
   start: 'Start', resume: 'Continue', free: '100% free', noResults: 'No courses found',
   offlineNote: 'Works on slow internet', offlineSub: 'Save lessons before going offline.',
   quick: 'Quick actions', quiz: 'Daily quiz', notes: 'Saved notes', plan: 'Weekly plan',
-  todayPlan: "Today's plan", task1: 'Watch one algebra video', task2: 'Practice 10 MCQs', task3: 'Review last lesson',
+  todayPlan: "Today's plan", task1: 'Read one lesson', task2: 'Take one quiz', task3: 'Write one creative answer',
   aiTutor: 'AI Tutor', askAi: 'Ask AI', aiPlaceholder: 'Ask anything about your subjects...',
-  aiHint: 'Answers via Gemini Edge Function. Configure secrets.', send: 'Send',
+  send: 'Send',
   dark: 'Dark', light: 'Light', saved: 'Saved', done: 'Done'
 }
 
@@ -113,12 +128,16 @@ function writeState(key: string, value: unknown) {
 }
 
 export default function App() {
-  const [lang, setLang] = useState<'bn' | 'en'>('bn')
-  const [active, setActive] = useState('home')
+  const { prefs, update: updatePrefs, dark } = usePrefs()
+  const lang = prefs.lang
+  const setLang = (fn: (l: 'bn' | 'en') => 'bn' | 'en') => updatePrefs({ lang: fn(lang) })
+  const [route, setRoute] = useState(() => parseHash(typeof location === 'undefined' ? '' : location.hash))
+  const active = route.screen
+  const [role, setRole] = useState('learner')
+  const [cqFocus, setCqFocus] = useState<CqFocus>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [menu, setMenu] = useState(false)
-  const [dark, setDark] = useState(false)
   const [catalog, setCatalog] = useState<Course[]>(supabase ? [] : COURSES)
   const [saved, setSaved] = useState<number[]>(() => readState('dibasala-saved', []))
   const [done, setDone] = useState<string[]>(() => readState('dibasala-tasks', []))
@@ -135,6 +154,7 @@ export default function App() {
   const [aiQ, setAiQ] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiAnswer, setAiAnswer] = useState('')
+  const [aiError, setAiError] = useState('')
   const [authOpen, setAuthOpen] = useState(false)
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
   const [authEmail, setAuthEmail] = useState('')
@@ -142,7 +162,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState('')
   const [userEmail, setUserEmail] = useState<string | null>(null)
-  const [displayName, setDisplayName] = useState('শিক্ষার্থী')
+  const [accountName, setAccountName] = useState('')
   const [quizOpen, setQuizOpen] = useState(false)
   const [quizList, setQuizList] = useState<Quiz[]>([])
   const [selectedQuiz, setSelectedQuiz] = useState<Quiz | null>(null)
@@ -163,6 +183,24 @@ export default function App() {
   const [pendingCount, setPendingCount] = useState(0)
 
   const t = lang === 'bn' ? bn : en
+  const isBn = lang === 'bn'
+  const n = (v: number | string) => num(lang, v)
+  const displayName = prefs.name || accountName || (isBn ? 'শিক্ষার্থী' : 'Learner')
+
+  // Hash routing: back button works, screens are deep-linkable, no router dependency.
+  useEffect(() => {
+    const onHash = () => { setRoute(parseHash(location.hash)); window.scrollTo(0, 0) }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  const go = useCallback((screen: Screen, sub: string | null = null) => {
+    setMenu(false)
+    const next = `#/${screen}${sub ? `/${sub}` : ''}`
+    if (location.hash !== next) location.hash = next
+    else setRoute({ screen, sub })
+  }, [])
+  const setActive = (id: string) => go(id as Screen)
+  useEffect(() => { document.documentElement.lang = lang }, [lang])
 
   const refreshDownloaded = useCallback(async () => {
     try { setDownloaded((await listBundles()).map(b => b.course.slug)) } catch { /* storage unavailable */ }
@@ -188,7 +226,7 @@ export default function App() {
     if (report.synced.length) {
       const xp = report.synced.reduce((sum, r) => sum + (Number(r.result.xp_awarded) || 0), 0)
       setNotice(lang === 'bn'
-        ? `${report.synced.length}টি অফলাইন কাজ সিঙ্ক হয়েছে${xp ? ` · +${xp} XP` : ''}`
+        ? `${num(lang, report.synced.length)}টি অফলাইন কাজ সিঙ্ক হয়েছে${xp ? ` · +${num(lang, xp)} XP` : ''}`
         : `Synced ${report.synced.length} offline item(s)${xp ? ` · +${xp} XP` : ''}`)
       setTimeout(() => setNotice(''), 4000)
       await loadSummary()
@@ -203,9 +241,9 @@ export default function App() {
   }, [userId, online, syncNow])
   // Keep downloaded courses fresh (one ~40-byte-per-course request).
   useEffect(() => {
-    if (!online) return
+    if (!online || prefs.dataSaver) return
     refreshStaleBundles().then(r => { if (r.updated.length) void refreshDownloaded() }).catch(() => {})
-  }, [online, refreshDownloaded])
+  }, [online, refreshDownloaded, prefs.dataSaver])
 
   useEffect(() => {
     if (!supabase) return
@@ -213,7 +251,8 @@ export default function App() {
       setUserEmail(user?.email ?? null)
       setUserId(user?.id ?? null)
       const fullName = user?.user_metadata?.full_name
-      setDisplayName(typeof fullName === 'string' && fullName.trim() ? fullName.trim() : user?.email?.split('@')[0] || 'শিক্ষার্থী')
+      setAccountName(typeof fullName === 'string' && fullName.trim() ? fullName.trim() : user?.email?.split('@')[0] || '')
+      if (!user) setRole('learner')
     }
     // Restore the session from local storage first (works offline), then
     // re-validate with the server. A network failure must NOT sign the learner
@@ -225,7 +264,7 @@ export default function App() {
       const { data, error } = await client.auth.getUser()
       if (error) {
         if (isNetworkFailure(error) || (error as { status?: number }).status === 0) return
-        setAuthError('আপনার সাইন-ইন অবস্থা যাচাই করা যায়নি। আবার সাইন ইন করুন।')
+        setAuthError(friendlyError(error, 'bn'))
         applyUser(null)
         return
       }
@@ -237,6 +276,22 @@ export default function App() {
     })
     return () => subscription.unsubscribe()
   }, [])
+
+  // Profile row (name/class/role). Server name/class fill in empty local prefs;
+  // role only unlocks the teacher-queue UI — the server enforces it on every reviewer RPC.
+  useEffect(() => {
+    if (!supabase || !userId || !online) return
+    let off = false
+    void supabase.from('profiles').select('display_name, grade_level, role').eq('user_id', userId).maybeSingle().then(({ data }) => {
+      if (off || !data) return
+      setRole(typeof data.role === 'string' ? data.role : 'learner')
+      const patch: { name?: string; grade?: number } = {}
+      if (!prefs.name && typeof data.display_name === 'string' && data.display_name.trim()) patch.name = data.display_name
+      if (typeof data.grade_level === 'number' && data.grade_level >= 6 && data.grade_level <= 12) patch.grade = data.grade_level
+      if (Object.keys(patch).length) updatePrefs(patch)
+    })
+    return () => { off = true }
+  }, [userId, online]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const client = supabase
@@ -254,7 +309,7 @@ export default function App() {
         const bundles = await listBundles().catch(() => [] as StoredBundle[])
         if (cancelled) return
         setCatalog(bundles.length ? catalogFromBundles(bundles) : readState<Course[]>('dibasala-catalog-cache', []))
-        setNotice(bundles.length ? 'অফলাইন মোড: ডাউনলোড করা কোর্স দেখানো হচ্ছে।' : 'কোর্স ডেটা লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।')
+        setNotice(bundles.length ? 'অফলাইন মোড: ডাউনলোড করা কোর্স দেখানো হচ্ছে।' : friendlyError(courseError, 'bn'))
         return
       }
       const { data: lessonRows, error: lessonError } = await client
@@ -264,7 +319,7 @@ export default function App() {
       if (cancelled) return
       if (lessonError || !lessonRows) {
         setCatalog([])
-        setNotice('পাঠের ডেটা লোড করা যায়নি। পরে আবার চেষ্টা করুন।')
+        setNotice(friendlyError(lessonError, 'bn'))
         return
       }
       const mapped: Course[] = courseRows.map((row, index) => {
@@ -276,9 +331,9 @@ export default function App() {
         const lessonCount = lessonRows.filter(lesson => lesson.course_id === row.id).length
         return {
           id: index + 1, dbId: row.id, slug: row.slug, title: row.title_bn,
-          subject, grade: `${row.grade_level}ম শ্রেণি`, lessons: lessonCount,
+          subject, grade: `${num(true, row.grade_level)}ম শ্রেণি`, lessons: lessonCount,
           progress: 0, ...palette,
-          duration: lessonCount ? `${lessonCount}টি পাঠ` : 'পাঠ শিগগিরই আসছে',
+          duration: lessonCount ? `${num(true, lessonCount)}টি পাঠ` : 'পাঠ শিগগিরই আসছে',
         }
       })
       setCatalog(mapped)
@@ -307,7 +362,7 @@ export default function App() {
       if (cancelled) return
       const failed = bookmarkError || progressError || checklistError
       if (failed) {
-        setNotice('আপনার শেখার অগ্রগতি লোড হয়নি। আবার সাইন ইন করে চেষ্টা করুন।')
+        setNotice(friendlyError(failed, 'bn'))
         return
       }
       const idsFor = (dbId: string) => catalog.find(course => course.dbId === dbId)?.id
@@ -338,6 +393,7 @@ export default function App() {
   }, [completed, userId])
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0f1220' : '#6c54dd')
   }, [dark])
 
   const courses = useMemo(() => {
@@ -362,8 +418,25 @@ export default function App() {
     { id: 'curriculum', label: lang === 'bn' ? 'সিলেবাস' : 'Syllabus', icon: MapIcon },
     { id: 'admission', label: lang === 'bn' ? 'ভর্তি প্রস্তুতি' : 'Admission', icon: GraduationCap },
     { id: 'research', label: lang === 'bn' ? 'গবেষণা' : 'Research', icon: FlaskConical },
+    { id: 'cq', label: isBn ? 'সৃজনশীল' : 'Creative Qs', icon: PenLine },
     { id: 'offline', label: t.offline, icon: ArrowDownToLine },
+    { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: UserRound },
   ]
+  // Mobile bottom tabs: the five places a learner goes every day.
+  const tabs: { id: Screen; label: string; icon: typeof Home; match: Screen[] }[] = [
+    { id: 'home', label: t.home, icon: Home, match: ['home', 'learn', 'library', 'progress', 'offline'] },
+    { id: 'curriculum', label: isBn ? 'সিলেবাস' : 'Syllabus', icon: MapIcon, match: ['curriculum', 'research'] },
+    { id: 'dibashala', label: isBn ? 'ইংরেজি' : 'English', icon: Mic, match: ['dibashala', 'premium'] },
+    { id: 'practice', label: isBn ? 'অনুশীলন' : 'Practice', icon: Target, match: ['practice', 'cq', 'review', 'admission'] },
+    { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: UserRound, match: ['profile', 'legal', 'teacher'] },
+  ]
+  const screenTitle = (id: Screen): string => ({
+    practice: isBn ? 'অনুশীলন' : 'Practice', legal: isBn ? 'নীতি ও তথ্য' : 'Policies', teacher: isBn ? 'রিভিউ কিউ' : 'Review queue',
+  } as Partial<Record<Screen, string>>)[id] ?? nav.find(x => x.id === id)?.label ?? ''
+  const sscDays = prefs.examYear === 2027 ? daysUntil(SSC_2027_START, new Date()) : null
+  const openAuth = () => { setAuthMode('signin'); setAuthError(''); setAuthOpen(true) }
+  const openAi = (prompt?: string) => { if (prompt) setAiQ(prompt.slice(0, 2000)); setAiOpen(true) }
+  const practiceCq = (subject: string, chapter: number) => { setCqFocus({ subject, chapter }); go('cq') }
 
   const toast = (msg: string) => {
     setNotice(msg)
@@ -391,7 +464,7 @@ export default function App() {
         setLessonDoneIds(bundle.lessons.filter(l => localDone.includes(l.id)).map(l => l.id))
       }
       if (!online || !supabase || !c.dbId) {
-        if (!bundle) throw new Error(lang === 'bn'
+        if (!bundle) setCourseError(lang === 'bn'
           ? 'এই কোর্সটি অফলাইনের জন্য ডাউনলোড করা নেই। অনলাইনে এসে "অফলাইন" ট্যাব থেকে ডাউনলোড করো।'
           : 'This course is not downloaded. Go online and download it from the Offline tab.')
         return
@@ -427,7 +500,7 @@ export default function App() {
       }
     } catch (error) {
       if (isNetworkFailure(error) && shownFromBundle) return // bundle content is already shown
-      setCourseError(error instanceof Error ? error.message : 'Course could not be opened.')
+      setCourseError(friendlyError(error, lang))
     } finally {
       setCourseLoading(false)
     }
@@ -453,7 +526,7 @@ export default function App() {
     }
     if (!online) { await queue(); return }
     if (!userId || !supabase) {
-      setAuthError(lang === 'bn' ? 'অগ্রগতি সংরক্ষণ করতে আগে সাইন ইন করুন।' : 'Sign in to save your progress.')
+      setAuthError(lang === 'bn' ? 'অগ্রগতি সংরক্ষণ করতে আগে সাইন ইন করো।' : 'Sign in to save your progress.')
       setAuthMode('signin')
       setAuthOpen(true)
       return
@@ -469,7 +542,7 @@ export default function App() {
       void loadSummary()
     } catch (error) {
       if (isNetworkFailure(error)) { await queue(); return }
-      setCourseError(error instanceof Error ? error.message : 'Progress could not be saved.')
+      setCourseError(friendlyError(error, lang))
     }
   }
 
@@ -505,7 +578,7 @@ export default function App() {
     event.preventDefault()
     setAuthError('')
     if (!supabase) {
-      setAuthError(lang === 'bn' ? 'লাইভ Supabase কনফিগারেশন পাওয়া যায়নি।' : 'Supabase is not configured for this deployment.')
+      setAuthError(friendlyError({ message: 'not configured' }, lang))
       return
     }
     setAuthBusy(true)
@@ -518,7 +591,7 @@ export default function App() {
         })
         if (error) throw error
         if (!data.session) {
-          setAuthError(lang === 'bn' ? 'অ্যাকাউন্ট তৈরি হয়েছে। ইমেইল যাচাই করে সাইন ইন করুন।' : 'Account created. Verify your email, then sign in.')
+          setAuthError(lang === 'bn' ? 'অ্যাকাউন্ট তৈরি হয়েছে। ইমেইল যাচাই করে সাইন ইন করো।' : 'Account created. Verify your email, then sign in.')
           setAuthMode('signin')
         } else {
           setAuthOpen(false)
@@ -532,7 +605,7 @@ export default function App() {
         toast(lang === 'bn' ? 'সাইন ইন সফল হয়েছে' : 'Signed in successfully')
       }
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : (lang === 'bn' ? 'সাইন ইন ব্যর্থ হয়েছে' : 'Authentication failed'))
+      setAuthError(friendlyError(error, lang))
     } finally {
       setAuthBusy(false)
     }
@@ -541,8 +614,10 @@ export default function App() {
   const signOut = async () => {
     if (!supabase) return
     const { error } = await supabase.auth.signOut()
-    if (error) toast(error.message)
-    else toast(lang === 'bn' ? 'সাইন আউট হয়েছে' : 'Signed out')
+    // Local sign-out always succeeds even on a dead connection.
+    if (error) await supabase.auth.signOut({ scope: 'local' }).catch(() => {})
+    setRole('learner')
+    toast(lang === 'bn' ? 'সাইন আউট হয়েছে' : 'Signed out')
   }
 
   /** Quizzes from downloaded bundles (used offline or when the network fails). */
@@ -580,7 +655,7 @@ export default function App() {
       if (!data?.length) setQuizError(lang === 'bn' ? 'এখনও কোনো প্রকাশিত কুইজ নেই।' : 'No published quizzes yet.')
     } catch (error) {
       if (isNetworkFailure(error)) { await useOffline(); return }
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'কুইজ লোড হয়নি।' : 'Could not load quizzes.'))
+      setQuizError(friendlyError(error, lang))
     } finally {
       setQuizLoading(false)
     }
@@ -599,7 +674,7 @@ export default function App() {
     try {
       const { questions } = await offlineQuizzes()
       if (questions[quiz.id]?.length) { setQuizQuestions(questions[quiz.id]); return }
-      if (!online || !supabase) throw new Error(lang === 'bn' ? 'এই কুইজটি ডাউনলোড করা নেই।' : 'This quiz is not downloaded.')
+      if (!online || !supabase) { setQuizError(lang === 'bn' ? 'এই কুইজটি ডাউনলোড করা নেই। অনলাইনে এসে কোর্সটি ডাউনলোড করো।' : 'This quiz is not downloaded. Download its course while online.'); return }
       const { data, error } = await supabase.from('quiz_questions')
         .select('id, quiz_id, prompt_bn, options, sort_order')
         .eq('quiz_id', quiz.id).order('sort_order', { ascending: true })
@@ -607,7 +682,7 @@ export default function App() {
       setQuizQuestions((data ?? []) as QuizQuestion[])
       if (!data?.length) setQuizError(lang === 'bn' ? 'এই কুইজে প্রশ্ন নেই।' : 'This quiz has no questions.')
     } catch (error) {
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'প্রশ্ন লোড হয়নি।' : 'Could not load questions.'))
+      setQuizError(friendlyError(error, lang))
     } finally {
       setQuizLoading(false)
     }
@@ -627,7 +702,7 @@ export default function App() {
     setQuizError('')
     if (!online) { setQuizSubmitting(true); try { await queue() } finally { setQuizSubmitting(false) } return }
     if (!userId || !supabase) {
-      setQuizError(lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে আগে সাইন ইন করুন।' : 'Sign in first to save your result.')
+      setQuizError(lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে আগে সাইন ইন করো।' : 'Sign in first to save your result.')
       setAuthMode('signin')
       setAuthOpen(true)
       return
@@ -644,12 +719,12 @@ export default function App() {
       const result = data as QuizResult
       setQuizResult(result)
       toast(lang === 'bn'
-        ? `কুইজের ফলাফল সংরক্ষণ হয়েছে${result.xp_awarded ? ` · +${result.xp_awarded} XP` : ''}`
+        ? `কুইজের ফলাফল সংরক্ষণ হয়েছে${result.xp_awarded ? ` · +${num(lang, result.xp_awarded)} XP` : ''}`
         : `Quiz result saved${result.xp_awarded ? ` · +${result.xp_awarded} XP` : ''}`)
       void loadSummary()
     } catch (error) {
       if (isNetworkFailure(error)) { await queue(); return }
-      setQuizError(error instanceof Error ? error.message : (lang === 'bn' ? 'ফলাফল জমা হয়নি।' : 'Could not submit quiz.'))
+      setQuizError(friendlyError(error, lang))
     } finally {
       setQuizSubmitting(false)
     }
@@ -658,16 +733,17 @@ export default function App() {
   const askAI = async () => {
     if (!aiQ.trim() || aiLoading) return
     if (!online) {
-      setAiAnswer(lang === 'bn' ? 'AI টিউটরের জন্য ইন্টারনেট লাগবে। ততক্ষণ ডাউনলোড করা পাঠ পড়ো।' : 'AI Tutor needs internet. Read your downloaded lessons meanwhile.')
+      setAiError(lang === 'bn' ? 'AI টিউটরের জন্য ইন্টারনেট লাগবে। ততক্ষণ ডাউনলোড করা পাঠ পড়ো।' : 'AI Tutor needs internet. Read your downloaded lessons meanwhile.')
       return
     }
     if (!userId) {
-      setAiAnswer(lang === 'bn' ? 'AI টিউটর ব্যবহারের আগে সাইন ইন করুন।' : 'Please sign in before using AI Tutor.')
+      setAiError(lang === 'bn' ? 'AI টিউটর ব্যবহারের আগে সাইন ইন করো — সম্পূর্ণ ফ্রি।' : 'Please sign in before using AI Tutor.')
       setAuthOpen(true)
       return
     }
     setAiLoading(true)
     setAiAnswer('')
+    setAiError('')
     try {
       const lessonId = selectedLesson?.id ?? null
       if (aiConversation.current.lessonId !== lessonId) aiConversation.current = { lessonId, id: null }
@@ -676,33 +752,43 @@ export default function App() {
       setAiQ('')
       setAiAnswer(data.answer || (lang === 'bn' ? 'কোনো উত্তর পাওয়া যায়নি।' : 'No answer returned.'))
     } catch (error) {
-      setAiAnswer((lang === 'bn' ? 'সমস্যা: ' : 'Error: ') + (error instanceof Error ? error.message : 'Unknown error'))
+      setAiError(friendlyError(error, lang))
     } finally {
       setAiLoading(false)
     }
   }
 
+  const legalId = (route.sub as LegalId | null) ?? null
+  const showSearch = active === 'home' || active === 'learn'
+  const signedInHint = (bnText: string, enText: string) => (isBn ? bnText : enText)
+  const tasks = [
+    { id: 'a', label: t.task1, action: () => go('learn'), cta: isBn ? 'পড়ো' : 'Read' },
+    { id: 'b', label: t.task2, action: () => { void openQuizLibrary() }, cta: isBn ? 'শুরু' : 'Start' },
+    { id: 'c', label: t.task3, action: () => go('cq'), cta: isBn ? 'লেখো' : 'Write' },
+  ]
+
   return (
-    <div className={`app-shell ${dark ? 'is-dark' : ''}`}>
-      <aside className={`sidebar ${menu ? 'sidebar-open' : ''}`}>
+    <div className={`app-shell ${dark ? 'is-dark' : ''}`} lang={lang}>
+      <a className="skip-link" href="#main">{isBn ? 'মূল অংশে যাও' : 'Skip to content'}</a>
+      <aside className={`sidebar ${menu ? 'sidebar-open' : ''}`} aria-label={isBn ? 'মেনু' : 'Menu'}>
         <div className="brand-row">
           <div className="brand-mark"><GraduationCap size={22} /></div>
           <div>
             <strong>DIBASALA<span className="brand-dot">.</span></strong>
-            <small>LEARNING PLATFORM</small>
+            <small>{isBn ? 'সবার জন্য শেখা' : 'Learning for everyone'}</small>
           </div>
-          <button className="icon-btn mobile-close" onClick={() => setMenu(false)} aria-label="Close">
+          <button className="icon-btn mobile-close" onClick={() => setMenu(false)} aria-label={isBn ? 'বন্ধ করো' : 'Close'}>
             <X size={18} />
           </button>
         </div>
 
-        <div className="profile-mini">
-          <div className="avatar">আ</div>
+        <button className="profile-mini" onClick={() => go('profile')}>
+          <div className="avatar" aria-hidden>{displayName.trim().charAt(0).toUpperCase()}</div>
           <div className="profile-text">
             <b>{displayName}</b>
-            <span>{lang === 'bn' ? '৯ম শ্রেণি · SSC 2028' : 'Grade 9 · SSC 2028'}</span>
+            <span>{isBn ? `${n(prefs.grade)}ম শ্রেণি · SSC ${n(prefs.examYear)}` : `Class ${prefs.grade} · SSC ${prefs.examYear}`}</span>
           </div>
-        </div>
+        </button>
 
         <nav>
           {nav.map(({ id, label, icon: Icon }) => (
@@ -710,57 +796,60 @@ export default function App() {
               key={id}
               data-testid={`nav-${id}`}
               className={`nav-item ${active === id ? 'active' : ''}`}
-              onClick={() => { setActive(id); setMenu(false) }}
+              aria-current={active === id ? 'page' : undefined}
+              onClick={() => setActive(id)}
             >
               <Icon size={18} /><span>{label}</span>
-              {id === 'review' && (summary?.due_reviews ?? 0) > 0 && <span className="nav-new">{summary!.due_reviews}</span>}
-              {id === 'offline' && pendingCount > 0 && <span className="nav-new">{pendingCount}</span>}
+              {id === 'review' && (summary?.due_reviews ?? 0) > 0 && <span className="nav-new">{n(summary!.due_reviews)}</span>}
+              {id === 'offline' && pendingCount > 0 && <span className="nav-new">{n(pendingCount)}</span>}
             </button>
           ))}
+          {(role === 'teacher' || role === 'admin') && (
+            <button data-testid="nav-teacher" className={`nav-item ${active === 'teacher' ? 'active' : ''}`} onClick={() => go('teacher')}>
+              <ClipboardCheck size={18} /><span>{isBn ? 'রিভিউ কিউ' : 'Review queue'}</span>
+            </button>
+          )}
         </nav>
 
-        <button className="ai-launch" onClick={() => setAiOpen(true)}>
+        <button className="ai-launch" onClick={() => { setMenu(false); openAi() }}>
           <Bot size={18} /><span>{t.aiTutor}</span><Sparkles size={14} />
         </button>
-
         <div className="sidebar-spacer" />
         <div className="offline-card">
           <WifiOff size={18} />
           <strong>{t.offlineNote}</strong>
           <p>{t.offlineSub}</p>
         </div>
-        <div className="sidebar-foot">Made for Bangladesh 🇧🇩</div>
+        <div className="sidebar-foot">
+          <button onClick={() => go('legal', 'privacy')}>{isBn ? 'গোপনীয়তা' : 'Privacy'}</button> · <button onClick={() => go('legal', 'terms')}>{isBn ? 'শর্তাবলী' : 'Terms'}</button>
+        </div>
       </aside>
 
-      {menu && <button className="scrim" onClick={() => setMenu(false)} aria-label="Close menu" />}
+      {menu && <button className="scrim" onClick={() => setMenu(false)} aria-label={isBn ? 'মেনু বন্ধ করো' : 'Close menu'} />}
 
-      <main className="main-area">
+      <main className="main-area" id="main">
         <header className="topbar">
-          <button className="icon-btn menu-btn" data-testid="menu" onClick={() => setMenu(true)} aria-label="Menu">
+          <button className="icon-btn menu-btn" data-testid="menu" onClick={() => setMenu(true)} aria-label={isBn ? 'মেনু' : 'Menu'}>
             <Menu size={20} />
           </button>
-          <div className="breadcrumb">
-            {t.home} / <b>{nav.find(n => n.id === active)?.label}</b>
+          <div className="topbar-title">
+            {active === 'home'
+              ? <strong className="brand-inline">DIBASALA<span className="brand-dot">.</span></strong>
+              : <b>{screenTitle(active)}</b>}
           </div>
           <div className="top-actions">
             <span className="free-pill"><CheckCircle2 size={13} />{t.free}</span>
-            <button className="icon-btn" onClick={() => setDark(d => !d)} aria-label="Theme">
-              {dark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <button className="language-btn" onClick={() => setLang(l => l === 'bn' ? 'en' : 'bn')}>
-              <Languages size={16} />{lang === 'bn' ? 'বাংলা' : 'EN'}
-            </button>
-            <button className="icon-btn" onClick={() => toast(lang === 'bn' ? 'নতুন নোটিফিকেশন নেই' : 'No new notifications')} aria-label="Bell">
-              <Bell size={18} />
+            <button className="language-btn" onClick={() => setLang(l => l === 'bn' ? 'en' : 'bn')} aria-label={isBn ? 'ভাষা বদলাও' : 'Change language'}>
+              <Languages size={16} /><span>{isBn ? 'EN' : 'বাং'}</span>
             </button>
             {userEmail ? (
               <div className="account-actions" title={userEmail}>
                 <span className="account-email">{userEmail}</span>
-                <button className="auth-trigger" onClick={signOut}>{lang === 'bn' ? 'সাইন আউট' : 'Sign out'}</button>
+                <button className="auth-trigger desktop-only" onClick={signOut}>{isBn ? 'সাইন আউট' : 'Sign out'}</button>
               </div>
             ) : (
-              <button className="auth-trigger" data-testid="auth-open" onClick={() => { setAuthError(''); setAuthOpen(true) }}>
-                {lang === 'bn' ? 'সাইন ইন' : 'Sign in'}
+              <button className="auth-trigger" data-testid="auth-open" onClick={openAuth}>
+                {isBn ? 'সাইন ইন' : 'Sign in'}
               </button>
             )}
           </div>
@@ -769,188 +858,150 @@ export default function App() {
         {!online && (
           <div className="offline-banner" role="status" data-testid="offline-banner">
             <WifiOff size={15} />
-            {lang === 'bn'
-              ? `অফলাইন মোড — ডাউনলোড করা ${downloaded.length}টি কোর্স পড়া ও কুইজ চালু আছে${pendingCount ? `; ${pendingCount}টি কাজ সিঙ্কের অপেক্ষায়` : ''}`
-              : `Offline — ${downloaded.length} downloaded course(s) available${pendingCount ? `; ${pendingCount} item(s) waiting to sync` : ''}`}
+            <span>{isBn
+              ? `অফলাইন — ডাউনলোড করা ${n(downloaded.length)}টি কোর্স পড়া ও কুইজ চালু${pendingCount ? `; ${n(pendingCount)}টি কাজ সিঙ্কের অপেক্ষায়` : ''}`
+              : `Offline — ${downloaded.length} downloaded course(s) available${pendingCount ? `; ${pendingCount} item(s) waiting to sync` : ''}`}</span>
           </div>
         )}
         <div className="page-content">
-          <section className="welcome-row">
-            <div>
-              <div className="eyebrow"><Sparkles size={14} />{lang === 'bn' ? 'প্রিমিয়াম শেখার যাত্রা' : 'PREMIUM JOURNEY'}</div>
-              <h1>{active === 'home' ? t.greeting : nav.find(n => n.id === active)?.label}</h1>
-              <p>{active === 'home' ? t.sub : (lang === 'bn' ? 'সবকিছু এক জায়গায়।' : 'Everything in one place.')}</p>
-            </div>
-            <button className="ai-fab" onClick={() => setAiOpen(true)}>
-              <Bot size={20} /><span>{t.askAi}</span>
-            </button>
-          </section>
-
-          <section className="search-panel">
-            <Search size={18} />
-            <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t.search} aria-label="Search" />
-            {query && (
-              <button className="clear-search" onClick={() => setQuery('')} aria-label="Clear">
-                <X size={15} />
-              </button>
-            )}
-          </section>
-
-          <div style={{ display: active === 'home' ? 'contents' : 'none' }}>
-          <section className="stats-grid">
-            <div className="stat-card glass">
-              <div className="stat-icon purple"><Target size={18} /></div>
-              <span>{t.today}</span>
-              <strong>{done.length} <small>/ ৩</small></strong>
-              <div className="progress-track"><div className="progress-fill purple-fill" style={{ width: `${Math.min(100, (done.length / 3) * 100)}%` }} /></div>
-            </div>
-            <div className="stat-card glass">
-              <div className="stat-icon orange"><Clock3 size={18} /></div>
-              <span>XP</span>
-              <strong data-testid="stat-xp">{summary ? summary.xp : '—'}</strong>
-              <em>{summary ? (lang === 'bn' ? `${summary.mastered_cards}টি প্রশ্ন আয়ত্ত · ${summary.due_reviews}টি রিভিশন বাকি` : `${summary.mastered_cards} mastered · ${summary.due_reviews} due`) : (lang === 'bn' ? 'সাইন ইন করলে XP দেখাবে' : 'Sign in to earn XP')}</em>
-            </div>
-            <div className="stat-card glass">
-              <div className="stat-icon pink"><Sparkles size={18} /></div>
-              <span>{t.streak}</span>
-              <strong>{summary ? `${summary.current_streak}` : '—'} {summary && <small>{lang === 'bn' ? 'দিন' : 'days'}</small>}</strong>
-              <em>{summary ? (lang === 'bn' ? `সর্বোচ্চ ${summary.longest_streak} দিন` : `Best ${summary.longest_streak} days`) : (lang === 'bn' ? 'সাইন ইন করলে ধারাবাহিকতা দেখাবে' : 'Sign in to track your streak')}</em>
-            </div>
-            <div className="stat-card glass">
-              <div className="stat-icon green"><Trophy size={18} /></div>
-              <span>{t.completed}</span>
-              <strong>{completed.length} <small>/ {catalog.length}</small></strong>
-            </div>
-          </section>
-
-          <section className="section-block">
-            <div className="section-heading">
-              <div>
-                <h2>{query ? (lang === 'bn' ? 'সার্চ ফলাফল' : 'Search results') : t.continue}</h2>
-                <p>{lang === 'bn' ? 'যেখানে শেষ করেছিলে সেখান থেকে' : 'Pick up where you left off'}</p>
+          {active === 'home' && (
+            <section className="hero">
+              <div className="hero-text">
+                <span className="hero-kicker"><Zap size={14} />{t.greeting}</span>
+                <h1>{displayName}</h1>
+                <p>{t.sub}</p>
               </div>
-              <button className="text-link" onClick={() => { setActive('learn'); setFilter('all') }}>
-                {t.seeAll}<ArrowRight size={15} />
-              </button>
-            </div>
-            <div className="course-grid">
-              {courses.slice(0, 2).map(c => (
-                <CourseCard
-                  key={c.id}
-                  course={c}
-                  lang={lang}
-                  saved={saved.includes(c.id)}
-                  onSave={() => { void toggleBookmark(c) }}
-                  onStart={() => startCourse(c)}
-                  t={t}
-                />
-              ))}
-              {courses.length === 0 && (
-                <div className="empty-state">
-                  <Search size={26} />
-                  <strong>{t.noResults}</strong>
+              {sscDays !== null && sscDays >= 0 && (
+                <div className="countdown" data-testid="ssc-countdown">
+                  <CalendarClock size={18} />
+                  <div><strong>{n(sscDays)}</strong><span>{isBn ? 'দিন বাকি · SSC ২০২৭' : 'days to SSC 2027'}</span></div>
                 </div>
               )}
-            </div>
-          </section>
+            </section>
+          )}
 
-          <section className="section-block lower-grid">
-            <div className="recommend-panel glass">
-              <div className="section-heading compact">
-                <div><h2>{t.recommended}</h2></div>
-              </div>
-              <div className="filter-row">
-                {[
-                  { id: 'all', label: t.all },
-                  { id: 'গণিত', label: t.math },
-                  { id: 'বিজ্ঞান', label: t.science },
-                  { id: 'ইংরেজি', label: t.english },
-                  { id: 'সমাজবিজ্ঞান', label: t.social },
-                ].map(f => (
-                  <button
-                    key={f.id}
-                    className={`filter-chip ${filter === f.id ? 'selected' : ''}`}
-                    onClick={() => setFilter(f.id)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <div className="mini-course-list">
-                {courses.slice(0, 4).map(c => (
-                  <button key={c.id} className="mini-course" onClick={() => startCourse(c)}>
-                    <div className={`mini-icon ${c.color}`}>{c.icon}</div>
-                    <div className="mini-info">
-                      <b>{c.title}</b>
-                      <span>{c.grade}</span>
-                    </div>
-                    <ArrowRight size={15} />
-                  </button>
-                ))}
-              </div>
-            </div>
+          {showSearch && (
+            <section className="search-panel" role="search">
+              <Search size={18} aria-hidden />
+              <input value={query} onChange={e => setQuery(e.target.value)} placeholder={t.search} aria-label={isBn ? 'কোর্স খোঁজো' : 'Search courses'} />
+              {query && (
+                <button className="clear-search" onClick={() => setQuery('')} aria-label={isBn ? 'মুছে দাও' : 'Clear'}>
+                  <X size={15} />
+                </button>
+              )}
+            </section>
+          )}
 
-            <div className="plan-panel glass">
-              <div className="section-heading compact">
-                <div><h2>{t.todayPlan}</h2></div>
+          <div style={{ display: active === 'home' ? 'contents' : 'none' }}>
+            <section className="stats-grid" aria-label={isBn ? 'আমার অবস্থা' : 'My stats'}>
+              <div className="stat-card s-violet">
+                <Target size={18} />
+                <span>{t.today}</span>
+                <strong>{n(done.length)}<small>/{n(3)}</small></strong>
+                <div className="progress-track"><div className="progress-fill" style={{ width: `${Math.min(100, (done.length / 3) * 100)}%` }} /></div>
               </div>
-              <div className="task-list">
-                {[
-                  { id: 'a', label: t.task1 },
-                  { id: 'b', label: t.task2 },
-                  { id: 'c', label: t.task3 },
-                ].map(task => (
-                  <label key={task.id} className={`task-row ${done.includes(task.id) ? 'task-done' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={done.includes(task.id)}
-                      onChange={() => { void toggleChecklist(task.id) }}
-                    />
-                    <span className="custom-check"><CheckCircle2 size={16} /></span>
-                    <span className="task-label">{task.label}</span>
-                  </label>
-                ))}
+              <div className="stat-card s-amber">
+                <Zap size={18} />
+                <span>XP</span>
+                <strong data-testid="stat-xp">{summary ? n(summary.xp) : '—'}</strong>
+                <em>{summary ? (isBn ? `${n(summary.due_reviews)}টি রিভিশন বাকি` : `${summary.due_reviews} reviews due`) : (isBn ? 'সাইন ইন করলে XP জমবে' : 'Sign in to earn XP')}</em>
               </div>
-              <div className="plan-footer">
-                <span>{done.length}/3</span>
-                <div className="progress-track">
-                  <div className="progress-fill purple-fill" style={{ width: `${(done.length / 3) * 100}%` }} />
-                </div>
+              <div className="stat-card s-pink">
+                <Flame size={18} />
+                <span>{t.streak}</span>
+                <strong>{summary ? n(summary.current_streak) : '—'}{summary && <small>{isBn ? ' দিন' : ' days'}</small>}</strong>
+                <em>{summary ? (isBn ? `সেরা ${n(summary.longest_streak)} দিন` : `Best ${summary.longest_streak} days`) : (isBn ? 'রোজ একটু পড়লে বাড়বে' : 'Study daily to grow it')}</em>
               </div>
-            </div>
-          </section>
+              <div className="stat-card s-green">
+                <Trophy size={18} />
+                <span>{t.completed}</span>
+                <strong>{n(completed.length)}<small>/{n(catalog.length)}</small></strong>
+              </div>
+            </section>
 
-          <section className="quick-actions">
-            <div>
-              <h2>{t.quick}</h2>
-              <p>{lang === 'bn' ? 'এক ট্যাপে দরকারি জায়গায়' : 'Jump into what you need'}</p>
-            </div>
-            <button data-testid="quiz-launch" onClick={() => { void openQuizLibrary() }}>
-              <span className="quick-icon orange"><Target size={18} /></span>
-              <b>{t.quiz}</b>
-              <ArrowRight size={15} />
-            </button>
-            <button onClick={() => { setActive('library'); toast(lang === 'bn' ? 'লাইব্রেরি খোলা হয়েছে' : 'Library opened') }}>
-              <span className="quick-icon blue"><Bookmark size={18} /></span>
-              <b>{t.notes}</b>
-              <ArrowRight size={15} />
-            </button>
-            <button onClick={() => { setActive('progress'); toast(lang === 'bn' ? 'আপনার সংরক্ষিত অগ্রগতি দেখুন' : 'View your saved progress') }}>
-              <span className="quick-icon green"><Activity size={18} /></span>
-              <b>{t.plan}</b>
-              <ArrowRight size={15} />
-            </button>
-          </section>
-
-          <footer className="page-footer">
-            <span>© 2026 DIBASALA</span>
-            <span>✓ Privacy first</span>
-          </footer>
-          </div>
-          {active === 'learn' && (
             <section className="section-block">
               <div className="section-heading">
-                <div><h2>{lang === 'bn' ? 'সব কোর্স' : 'All courses'}</h2><p>{lang === 'bn' ? 'ব্যাকএন্ড থেকে প্রকাশিত কোর্স' : 'Published courses from the backend'}</p></div>
+                <div>
+                  <h2>{t.todayPlan}</h2>
+                  <p>{isBn ? 'তিনটি ছোট কাজ — প্রতিটি এক ট্যাপে শুরু' : 'Three small tasks — each starts in one tap'}</p>
+                </div>
+                <span className="pill">{n(done.length)}/{n(3)}</span>
+              </div>
+              <div className="task-list">
+                {tasks.map(task => (
+                  <div key={task.id} className={`task-row ${done.includes(task.id) ? 'task-done' : ''}`}>
+                    <label className="task-check">
+                      <input type="checkbox" checked={done.includes(task.id)} onChange={() => { void toggleChecklist(task.id) }} aria-label={task.label} />
+                      <span className="custom-check"><CheckCircle2 size={18} /></span>
+                      <span className="task-label">{task.label}</span>
+                    </label>
+                    {!done.includes(task.id) && <button className="btn sm" onClick={task.action}>{task.cta}<ArrowRight size={14} /></button>}
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="quick-grid" aria-label={t.quick}>
+              <button data-testid="quiz-launch" className="quick q-amber" onClick={() => { void openQuizLibrary() }}>
+                <Target size={20} /><b>{t.quiz}</b><small>{isBn ? 'MCQ · অফলাইনেও' : 'MCQ · works offline'}</small>
+              </button>
+              <button className="quick q-violet" onClick={() => go('cq')}>
+                <PenLine size={20} /><b>{isBn ? 'সৃজনশীল' : 'Creative Qs'}</b><small>{isBn ? 'ক-খ-গ-ঘ অনুশীলন' : 'ক–ঘ practice'}</small>
+              </button>
+              <button className="quick q-blue" onClick={() => go('review')}>
+                <Brain size={20} /><b>{isBn ? 'রিভিশন' : 'Review'}</b><small>{summary?.due_reviews ? (isBn ? `${n(summary.due_reviews)}টি বাকি` : `${summary.due_reviews} due`) : (isBn ? 'স্মার্ট পুনরাবৃত্তি' : 'Spaced repetition')}</small>
+              </button>
+              <button className="quick q-green" onClick={() => openAi()}>
+                <Bot size={20} /><b>{t.aiTutor}</b><small>{isBn ? 'দিনে ১০টি ফ্রি' : '10 free a day'}</small>
+              </button>
+            </section>
+
+            <section className="section-block">
+              <div className="section-heading">
+                <div>
+                  <h2>{query ? (isBn ? 'সার্চ ফলাফল' : 'Search results') : t.continue}</h2>
+                  <p>{isBn ? 'যেখানে শেষ করেছিলে সেখান থেকে' : 'Pick up where you left off'}</p>
+                </div>
+                <button className="text-link" onClick={() => { setFilter('all'); go('learn') }}>
+                  {t.seeAll}<ArrowRight size={15} />
+                </button>
+              </div>
+              <div className="course-grid">
+                {courses.slice(0, 4).map(c => (
+                  <CourseCard key={c.id} course={c} lang={lang} saved={saved.includes(c.id)}
+                    onSave={() => { void toggleBookmark(c) }} onStart={() => startCourse(c)} t={t} />
+                ))}
+                {courses.length === 0 && catalog.length === 0 && online && <Skeleton card lines={2} label={isBn ? 'কোর্স লোড হচ্ছে' : 'Loading courses'} />}
+                {courses.length === 0 && (catalog.length > 0 || !online) && (
+                  <div className="empty-state"><Search size={26} /><strong>{t.noResults}</strong></div>
+                )}
+              </div>
+            </section>
+
+            <section className="explore-row" aria-label={isBn ? 'আরও' : 'More'}>
+              <button onClick={() => go('curriculum')}><MapIcon size={18} /><span>{isBn ? 'SSC ২০২৭ সিলেবাস' : 'SSC 2027 syllabus'}</span><ArrowRight size={15} /></button>
+              <button onClick={() => go('admission')}><GraduationCap size={18} /><span>{isBn ? 'ভর্তি মক টেস্ট' : 'Admission mocks'}</span><ArrowRight size={15} /></button>
+              <button onClick={() => go('research')}><FlaskConical size={18} /><span>{isBn ? 'গবেষণা খোঁজো' : 'Research search'}</span><ArrowRight size={15} /></button>
+              <button onClick={() => go('offline')}><ArrowDownToLine size={18} /><span>{isBn ? 'অফলাইনে রাখো' : 'Save for offline'}</span><ArrowRight size={15} /></button>
+            </section>
+
+            <footer className="page-footer">
+              <span>© ২০২৬ DIBASALA</span>
+              <button onClick={() => go('legal', 'privacy')}>{isBn ? 'গোপনীয়তা' : 'Privacy'}</button>
+              <button onClick={() => go('legal', 'terms')}>{isBn ? 'শর্তাবলী' : 'Terms'}</button>
+              <button onClick={() => go('legal', 'about')}>{isBn ? 'আমাদের কথা' : 'About'}</button>
+            </footer>
+          </div>
+
+          {active === 'learn' && (
+            <section className="section-block">
+              <div className="chip-scroll">
+                {[
+                  { id: 'all', label: t.all }, { id: 'গণিত', label: t.math }, { id: 'বিজ্ঞান', label: t.science },
+                  { id: 'ইংরেজি', label: t.english }, { id: 'সমাজবিজ্ঞান', label: t.social },
+                ].map(f => (
+                  <button key={f.id} className={`filter-chip ${filter === f.id ? 'selected' : ''}`} onClick={() => setFilter(f.id)}>{f.label}</button>
+                ))}
               </div>
               <div className="course-grid">
                 {courses.map(c => <CourseCard key={c.id} course={c} lang={lang} saved={saved.includes(c.id)} onSave={() => { void toggleBookmark(c) }} onStart={() => startCourse(c)} t={t} />)}
@@ -960,20 +1011,40 @@ export default function App() {
           )}
           {active === 'library' && (
             <section className="section-block">
-              <div className="section-heading"><div><h2>{lang === 'bn' ? 'আমার লাইব্রেরি' : 'My library'}</h2><p>{lang === 'bn' ? 'আপনার সংরক্ষিত কোর্স' : 'Your bookmarked courses'}</p></div></div>
+              <div className="section-heading"><div><h2>{isBn ? 'আমার লাইব্রেরি' : 'My library'}</h2><p>{isBn ? 'তোমার সংরক্ষিত কোর্স' : 'Your bookmarked courses'}</p></div></div>
               <div className="course-grid">
                 {catalog.filter(c => saved.includes(c.id)).map(c => <CourseCard key={c.id} course={c} lang={lang} saved={true} onSave={() => { void toggleBookmark(c) }} onStart={() => startCourse(c)} t={t} />)}
-                {!catalog.some(c => saved.includes(c.id)) && <div className="empty-state"><Bookmark size={26} /><strong>{lang === 'bn' ? 'এখনও কোনো কোর্স সংরক্ষণ করা হয়নি' : 'No bookmarked courses yet'}</strong><button className="text-link" onClick={() => setActive('learn')}>{lang === 'bn' ? 'কোর্স দেখুন' : 'Browse courses'} <ArrowRight size={15} /></button></div>}
+                {!catalog.some(c => saved.includes(c.id)) && <div className="empty-state"><Bookmark size={26} /><strong>{isBn ? 'এখনও কোনো কোর্স সংরক্ষণ করা হয়নি' : 'No bookmarked courses yet'}</strong><button className="text-link" onClick={() => go('learn')}>{isBn ? 'কোর্স দেখো' : 'Browse courses'} <ArrowRight size={15} /></button></div>}
               </div>
             </section>
           )}
           {active === 'progress' && (
             <section className="section-block">
-              <div className="section-heading"><div><h2>{lang === 'bn' ? 'আমার অগ্রগতি' : 'My progress'}</h2><p>{lang === 'bn' ? 'সাইন ইন করলে অগ্রগতি অ্যাকাউন্টে সংরক্ষিত থাকবে' : 'Sign in to keep progress saved to your account'}</p></div></div>
-              <div className="mini-course-list">
-                {catalog.map(c => <div key={c.id} className="mini-course"><div className={`mini-icon ${c.color}`}>{c.progress >= 100 ? '✓' : c.progress + '%'}</div><div className="mini-info"><b>{c.title}</b><span>{lang === 'bn' ? `অগ্রগতি: ${c.progress}%` : `Progress: ${c.progress}%`}</span></div><button className="text-link" onClick={() => startCourse(c)}>{lang === 'bn' ? 'চালিয়ে যান' : 'Continue'} <ArrowRight size={15} /></button></div>)}
+              <div className="section-heading"><div><h2>{isBn ? 'আমার অগ্রগতি' : 'My progress'}</h2><p>{isBn ? 'সাইন ইন করলে অগ্রগতি অ্যাকাউন্টে সংরক্ষিত থাকে' : 'Sign in to keep progress saved to your account'}</p></div></div>
+              <div className="list-card">
+                {catalog.map(c => (
+                  <button key={c.id} className="list-row" onClick={() => startCourse(c)}>
+                    <span className={`list-icon ${c.progress >= 100 ? 'done' : ''}`}>{c.progress >= 100 ? <CheckCircle2 size={18} /> : `${n(c.progress)}%`}</span>
+                    <span className="list-text"><b>{c.title}</b><small>{isBn ? `অগ্রগতি: ${n(c.progress)}%` : `Progress: ${c.progress}%`}</small></span>
+                    <ArrowRight size={16} aria-hidden />
+                  </button>))}
               </div>
-              {!userId && <p className="ai-hint">{lang === 'bn' ? 'এই ডিভাইসের বাইরে অগ্রগতি সিঙ্ক করতে সাইন ইন করুন।' : 'Sign in to sync progress across devices.'}</p>}
+              {!userId && <p className="ai-hint">{signedInHint('এই ডিভাইসের বাইরে অগ্রগতি সিঙ্ক করতে সাইন ইন করো।', 'Sign in to sync progress across devices.')}</p>}
+            </section>
+          )}
+          {active === 'practice' && (
+            <section className="section-block">
+              <div className="section-heading"><div><h2>{isBn ? 'অনুশীলন' : 'Practice'}</h2><p>{isBn ? 'SSC ও ভর্তি পরীক্ষার মতো করে নিজেকে যাচাই করো' : 'Test yourself the way the real exams do'}</p></div></div>
+              <div className="practice-grid">
+                <button className="practice-card q-amber" data-testid="practice-quiz" onClick={() => { void openQuizLibrary() }}>
+                  <Target size={24} /><b>{isBn ? 'MCQ কুইজ' : 'MCQ quiz'}</b><small>{isBn ? 'তাৎক্ষণিক ফল ও ব্যাখ্যা · অফলাইনেও' : 'Instant result & explanation · offline too'}</small></button>
+                <button className="practice-card q-violet" data-testid="practice-cq" onClick={() => { setCqFocus(null); go('cq') }}>
+                  <PenLine size={24} /><b>{isBn ? 'সৃজনশীল প্রশ্ন' : 'Creative questions'}</b><small>{isBn ? 'খাতায় লেখো, পয়েন্ট মিলিয়ে নম্বর দাও' : 'Write on paper, self-mark with points'}</small></button>
+                <button className="practice-card q-blue" onClick={() => go('review')}>
+                  <Brain size={24} /><b>{isBn ? 'স্মার্ট রিভিশন' : 'Smart review'}</b><small>{summary?.due_reviews ? (isBn ? `আজ ${n(summary.due_reviews)}টি প্রশ্ন` : `${summary.due_reviews} due today`) : (isBn ? 'ভুলগুলো ঠিক সময়ে আবার আসে' : 'Mistakes return at the right time')}</small></button>
+                <button className="practice-card q-green" onClick={() => go('admission')}>
+                  <GraduationCap size={24} /><b>{isBn ? 'ভর্তি মক টেস্ট' : 'Admission mock'}</b><small>{isBn ? 'সময় ধরে, নেগেটিভ মার্কিংসহ' : 'Timed, with negative marking'}</small></button>
+              </div>
             </section>
           )}
           {active === 'offline' && (
@@ -982,57 +1053,78 @@ export default function App() {
               onSyncNow={syncNow} onBundlesChanged={() => { void refreshDownloaded() }} />
           )}
           {active === 'review' && (
-            <ReviewSession lang={lang} userId={userId} online={online} onChanged={() => { void loadSummary() }}
-              onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />
-          )}
-          {(active === 'dibashala' || active === 'premium') && (
-            <Suspense fallback={<div className="empty-state"><strong>{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</strong></div>}>
-              {active === 'dibashala'
-                ? <DibashalaHub lang={lang} userId={userId} online={online}
-                    onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }}
-                    onOpenCourse={slug => { const course = catalog.find(c => c.slug === slug); if (course) void startCourse(course); else toast(lang === 'bn' ? 'কোর্সটি পেতে ইন্টারনেট সংযোগ দাও।' : 'Connect to the internet to load this course.') }} />
-                : <PremiumHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />}
-            </Suspense>
-          )}
-          {(active === 'admission' || active === 'research') && (
-            <Suspense fallback={<div className="empty-state"><strong>{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</strong></div>}>
-              {active === 'admission'
-                ? <AdmissionHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />
-                : <ResearchHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />}
-            </Suspense>
+            <ReviewSession lang={lang} userId={userId} online={online} onChanged={() => { void loadSummary() }} onSignIn={openAuth} />
           )}
           {active === 'curriculum' && (
-            <CurriculumMap lang={lang} online={online} userId={userId} onOpenCourse={slug => {
-              const course = catalog.find(c => c.slug === slug)
-              if (course) void startCourse(course)
-            }} />
+            <CurriculumMap lang={lang} online={online} userId={userId} onAskAi={openAi} onPracticeCq={practiceCq}
+              onOpenCourse={slug => {
+                const course = catalog.find(c => c.slug === slug)
+                if (course) void startCourse(course)
+                else toast(isBn ? 'কোর্সটি পেতে ইন্টারনেট সংযোগ দাও।' : 'Connect to the internet to load this course.')
+              }} />
           )}
+          <Suspense fallback={<ScreenSkeleton lang={lang} />}>
+            {active === 'dibashala' && (
+              <DibashalaHub lang={lang} userId={userId} online={online} onSignIn={openAuth}
+                onOpenCourse={slug => { const course = catalog.find(c => c.slug === slug); if (course) void startCourse(course); else toast(isBn ? 'কোর্সটি পেতে ইন্টারনেট সংযোগ দাও।' : 'Connect to the internet to load this course.') }} />
+            )}
+            {active === 'premium' && <PremiumHub lang={lang} userId={userId} online={online} onSignIn={openAuth} />}
+            {active === 'admission' && <AdmissionHub lang={lang} userId={userId} online={online} onSignIn={openAuth} />}
+            {active === 'research' && <ResearchHub lang={lang} userId={userId} online={online} onSignIn={openAuth} />}
+            {active === 'cq' && <CQPractice lang={lang} online={online} userId={userId} onSignIn={openAuth} focus={cqFocus} />}
+            {active === 'legal' && <LegalCenter lang={lang} doc={legalId} onOpen={id => go('legal', id)} />}
+            {active === 'teacher' && (
+              <section className="section-block">
+                <div className="section-heading"><div><h2>{isBn ? 'রিভিউ কিউ' : 'Review queue'}</h2><p>{isBn ? 'AI খসড়া প্রশ্ন — অনুমোদনের পরেই শিক্ষার্থীরা দেখে' : 'AI-drafted questions — students see them only after approval'}</p></div></div>
+                {userId ? <ReviewQueue bn={isBn} /> : <div className="empty-state"><strong>{isBn ? 'শিক্ষক অ্যাকাউন্টে সাইন ইন করো।' : 'Sign in with a teacher account.'}</strong><button className="btn primary" onClick={openAuth}>{isBn ? 'সাইন ইন' : 'Sign in'}</button></div>}
+              </section>
+            )}
+            {active === 'profile' && (
+              <ProfileScreen lang={lang} prefs={prefs} update={updatePrefs} userId={userId} userEmail={userEmail} role={role} online={online}
+                onSignIn={openAuth} onSignOut={signOut} onOpenLegal={id => go('legal', id)} onOpenReview={() => go('teacher')} toast={toast} />
+            )}
+          </Suspense>
         </div>
       </main>
+
+      <nav className="tabbar" aria-label={isBn ? 'প্রধান ট্যাব' : 'Main tabs'}>
+        {tabs.map(({ id, label, icon: Icon, match }) => (
+          <button key={id} data-testid={`tab-${id}`} className={match.includes(active) ? 'on' : ''} aria-current={match.includes(active) ? 'page' : undefined} onClick={() => go(id)}>
+            <Icon size={21} /><span>{label}</span>
+            {id === 'practice' && (summary?.due_reviews ?? 0) > 0 && <i className="tab-dot" aria-hidden />}
+          </button>
+        ))}
+      </nav>
 
       {authOpen && (
         <div className="ai-overlay" onClick={() => setAuthOpen(false)}>
           <section className="auth-sheet" role="dialog" aria-modal="true" aria-labelledby="auth-title" onClick={event => event.stopPropagation()}>
             <div className="ai-head">
               <GraduationCap size={22} />
-              <b id="auth-title">{authMode === 'signin' ? (lang === 'bn' ? 'শিক্ষার্থী সাইন ইন' : 'Learner sign in') : (lang === 'bn' ? 'নতুন অ্যাকাউন্ট' : 'Create account')}</b>
-              <button type="button" onClick={() => setAuthOpen(false)} aria-label="Close"><X size={18} /></button>
+              <b id="auth-title">{authMode === 'signin' ? (isBn ? 'সাইন ইন' : 'Sign in') : (isBn ? 'নতুন অ্যাকাউন্ট' : 'Create account')}</b>
+              <button type="button" onClick={() => setAuthOpen(false)} aria-label={isBn ? 'বন্ধ করো' : 'Close'}><X size={18} /></button>
             </div>
-            <p className="ai-hint">{lang === 'bn' ? 'আপনার অ্যাকাউন্ট দিয়ে ব্যক্তিগত সেশন শুরু করুন।' : 'Use your account to start a personal session.'}</p>
+            <p className="ai-hint">{isBn ? 'অগ্রগতি, XP আর AI টিউটর — সব ফ্রি। অ্যাকাউন্ট ছাড়াও পাঠ পড়া যায়।' : 'Progress, XP and the AI tutor — all free. Lessons work without an account too.'}</p>
             <form className="auth-form" onSubmit={submitAuth}>
-              <label>{lang === 'bn' ? 'ইমেইল' : 'Email'}
-                <input type="email" autoComplete="email" required value={authEmail} onChange={event => setAuthEmail(event.target.value)} />
+              <label>{isBn ? 'ইমেইল' : 'Email'}
+                <input type="email" autoComplete="email" inputMode="email" required value={authEmail} onChange={event => setAuthEmail(event.target.value)} lang="en" />
               </label>
-              <label>{lang === 'bn' ? 'পাসওয়ার্ড' : 'Password'}
+              <label>{isBn ? 'পাসওয়ার্ড (অন্তত ৮ অক্ষর)' : 'Password (8+ characters)'}
                 <input type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required value={authPassword} onChange={event => setAuthPassword(event.target.value)} />
               </label>
-              {authError && <p className="auth-error" role="alert">{authError}</p>}
-              <button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? (lang === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…') : authMode === 'signin' ? (lang === 'bn' ? 'সাইন ইন' : 'Sign in') : (lang === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create account')}</button>
+              {authError && <p className="friendly-error" role="alert">{authError}</p>}
+              {authMode === 'signup' && (
+                <p className="consent">{isBn ? 'অ্যাকাউন্ট খুললে তুমি ' : 'By creating an account you agree to the '}
+                  <button type="button" onClick={() => { setAuthOpen(false); go('legal', 'terms') }}>{isBn ? 'শর্তাবলী' : 'Terms'}</button>
+                  {isBn ? ' ও ' : ' and '}
+                  <button type="button" onClick={() => { setAuthOpen(false); go('legal', 'privacy') }}>{isBn ? 'গোপনীয়তা নীতি' : 'Privacy Policy'}</button>
+                  {isBn ? '-তে সম্মত হচ্ছ। ১৮ বছরের কম হলে অভিভাবককে জানিয়ে ব্যবহার করো।' : '. Under 18? Use it with a parent’s knowledge.'}</p>
+              )}
+              <button className="auth-submit" type="submit" disabled={authBusy}>{authBusy ? (isBn ? 'অপেক্ষা করো…' : 'Please wait…') : authMode === 'signin' ? (isBn ? 'সাইন ইন' : 'Sign in') : (isBn ? 'অ্যাকাউন্ট খোলো' : 'Create account')}</button>
             </form>
             <button className="auth-switch" type="button" onClick={() => { setAuthMode(mode => mode === 'signin' ? 'signup' : 'signin'); setAuthError('') }}>
-              {authMode === 'signin' ? (lang === 'bn' ? 'নতুন অ্যাকাউন্ট তৈরি করুন' : 'Create a new account') : (lang === 'bn' ? 'আগে থেকেই অ্যাকাউন্ট আছে? সাইন ইন' : 'Already have an account? Sign in')}
+              {authMode === 'signin' ? (isBn ? 'নতুন? ফ্রি অ্যাকাউন্ট খোলো' : 'New here? Create a free account') : (isBn ? 'আগে থেকেই অ্যাকাউন্ট আছে? সাইন ইন' : 'Already have an account? Sign in')}
             </button>
-            {!supabase && <p className="auth-error">{lang === 'bn' ? 'DIBASALA backend-এ সংযোগ স্থাপন করা যায়নি। Supabase configuration ও network status পরীক্ষা করুন।' : 'DIBASALA could not connect to its backend. Check Supabase configuration and network status.'}</p>}
           </section>
         </div>
       )}
@@ -1043,34 +1135,34 @@ export default function App() {
             <div className="ai-head">
               <BookOpen size={20} />
               <b>{selectedCourse.title}</b>
-              <button onClick={() => { setSelectedCourse(null); setSelectedLesson(null) }} aria-label="Close"><X size={18} /></button>
+              <button onClick={() => { setSelectedCourse(null); setSelectedLesson(null) }} aria-label={isBn ? 'বন্ধ করো' : 'Close'}><X size={18} /></button>
             </div>
-            {courseLoading && <p className="ai-hint">{lang === 'bn' ? 'পাঠ লোড হচ্ছে…' : 'Loading lessons…'}</p>}
-            {courseError && <p className="auth-error" role="alert">{courseError}</p>}
-            {!courseLoading && selectedLesson && (
+            {courseLoading && courseLessons.length === 0 && <Skeleton lines={4} label={isBn ? 'পাঠ লোড হচ্ছে' : 'Loading lessons'} />}
+            {courseError && <p className="friendly-error" role="alert">{courseError}</p>}
+            {selectedLesson && (
               <div>
-                <button className="auth-switch" onClick={() => setSelectedLesson(null)}>{lang === 'bn' ? '← সব পাঠ' : '← All lessons'}</button>
-                <h3>{selectedLesson.title_bn}</h3>
+                <button className="back-link" onClick={() => setSelectedLesson(null)}>{isBn ? '← সব পাঠ' : '← All lessons'}</button>
+                <h3 className="lesson-title">{selectedLesson.title_bn}</h3>
                 <div className="lesson-body" data-testid="lesson-body"><Markdown source={selectedLesson.body_markdown} /></div>
                 {lessonDoneIds.includes(selectedLesson.id) ? (
-                  <p className="ai-hint" data-testid="lesson-done">{lang === 'bn' ? 'এই পাঠটি সম্পন্ন হয়েছে ✓' : 'Lesson completed ✓'}</p>
+                  <p className="ok-text" data-testid="lesson-done">{isBn ? 'এই পাঠটি সম্পন্ন হয়েছে ✓' : 'Lesson completed ✓'}</p>
                 ) : (
-                  <button className="auth-submit" data-testid="mark-complete" onClick={() => { void markLessonComplete() }}>{lang === 'bn' ? 'পাঠ সম্পন্ন করেছি' : 'Mark lesson complete'}</button>
+                  <button className="auth-submit" data-testid="mark-complete" onClick={() => { void markLessonComplete() }}>{isBn ? 'পাঠ শেষ করেছি' : 'Mark lesson complete'}</button>
                 )}
-                {!userId && <p className="ai-hint">{lang === 'bn' ? 'অগ্রগতি সংরক্ষণ করতে সাইন ইন করুন।' : 'Sign in to save progress.'}</p>}
-                <button className="auth-switch" onClick={() => { setAiQ(lang === 'bn' ? 'এই পাঠের মূল ধারণাগুলো সহজ করে বুঝিয়ে দাও' : 'Explain the key ideas of this lesson simply'); setAiOpen(true) }}>
-                  <Bot size={14} /> {lang === 'bn' ? 'এই পাঠ নিয়ে AI-কে প্রশ্ন করো' : 'Ask AI about this lesson'}
+                {!userId && <p className="ai-hint">{isBn ? 'অ্যাকাউন্টে অগ্রগতি রাখতে সাইন ইন করো।' : 'Sign in to save progress to your account.'}</p>}
+                <button className="auth-switch" onClick={() => openAi(isBn ? 'এই পাঠের মূল ধারণাগুলো সহজ করে বুঝিয়ে দাও' : 'Explain the key ideas of this lesson simply')}>
+                  <Bot size={14} /> {isBn ? 'এই পাঠ নিয়ে AI-কে প্রশ্ন করো' : 'Ask AI about this lesson'}
                 </button>
               </div>
             )}
-            {!courseLoading && !selectedLesson && (
-              <div>
-                {courseLessons.length === 0 && <p className="ai-hint">{lang === 'bn' ? 'এখনও কোনো প্রকাশিত পাঠ নেই।' : 'No published lessons yet.'}</p>}
+            {!selectedLesson && (
+              <div className="list-card flat">
+                {!courseLoading && courseLessons.length === 0 && !courseError && <p className="ai-hint">{isBn ? 'এখনও কোনো প্রকাশিত পাঠ নেই।' : 'No published lessons yet.'}</p>}
                 {courseLessons.map((lesson, index) => (
-                  <button key={lesson.id} data-testid="lesson-item" className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => openLesson(lesson)}>
-                    <div className="mini-icon blue">{lessonDoneIds.includes(lesson.id) ? '✓' : index + 1}</div>
-                    <div className="mini-info"><b>{lesson.title_bn}</b><span>{lessonDoneIds.includes(lesson.id) ? (lang === 'bn' ? 'সম্পন্ন' : 'Completed') : (lang === 'bn' ? 'পাঠ শুরু করুন' : 'Open lesson')}</span></div>
-                    <ArrowRight size={15} />
+                  <button key={lesson.id} data-testid="lesson-item" className="list-row" onClick={() => openLesson(lesson)}>
+                    <span className={`list-icon ${lessonDoneIds.includes(lesson.id) ? 'done' : ''}`}>{lessonDoneIds.includes(lesson.id) ? <CheckCircle2 size={18} /> : n(index + 1)}</span>
+                    <span className="list-text"><b>{lesson.title_bn}</b><small>{lessonDoneIds.includes(lesson.id) ? (isBn ? 'সম্পন্ন' : 'Completed') : (isBn ? 'পাঠ শুরু করো' : 'Open lesson')}</small></span>
+                    <ArrowRight size={16} aria-hidden />
                   </button>
                 ))}
               </div>
@@ -1081,42 +1173,46 @@ export default function App() {
 
       {quizOpen && (
         <div className="ai-overlay" onClick={() => { setQuizOpen(false); setSelectedQuiz(null) }}>
-          <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={lang === 'bn' ? 'SSC পদার্থবিজ্ঞান কুইজ' : 'SSC Physics quizzes'} onClick={event => event.stopPropagation()}>
+          <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={isBn ? 'কুইজ' : 'Quizzes'} onClick={event => event.stopPropagation()}>
             <div className="ai-head">
               <Target size={20} />
-              <b>{selectedQuiz?.title_bn ?? (lang === 'bn' ? 'কুইজ' : 'Quizzes')}</b>
-              <button onClick={() => { setQuizOpen(false); setSelectedQuiz(null) }} aria-label="Close"><X size={18} /></button>
+              <b>{selectedQuiz?.title_bn ?? (isBn ? 'কুইজ' : 'Quizzes')}</b>
+              <button onClick={() => { setQuizOpen(false); setSelectedQuiz(null) }} aria-label={isBn ? 'বন্ধ করো' : 'Close'}><X size={18} /></button>
             </div>
-            {quizLoading && <p className="ai-hint">{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</p>}
-            {quizError && <p className="auth-error" role="alert">{quizError}</p>}
-            {!selectedQuiz && !quizLoading && quizList.map(quiz => (
-              <button key={quiz.id} data-testid="quiz-item" className="mini-course" style={{ width: '100%', textAlign: 'left' }} onClick={() => { void startQuiz(quiz) }}>
-                <div className="mini-icon orange"><Target size={17} /></div>
-                <div className="mini-info"><b>{quiz.title_bn}</b><span>{lang === 'bn' ? `পাস নম্বর: ${quiz.pass_percent}%` : `Pass mark: ${quiz.pass_percent}%`}</span></div>
-                <ArrowRight size={15} />
-              </button>
-            ))}
+            {quizLoading && <Skeleton lines={4} label={isBn ? 'লোড হচ্ছে' : 'Loading'} />}
+            {quizError && <p className="friendly-error" role="alert">{quizError}</p>}
+            {!selectedQuiz && !quizLoading && (
+              <div className="list-card flat">
+                {quizList.map(quiz => (
+                  <button key={quiz.id} data-testid="quiz-item" className="list-row" onClick={() => { void startQuiz(quiz) }}>
+                    <span className="list-icon amber"><Target size={18} /></span>
+                    <span className="list-text"><b>{quiz.title_bn}</b><small>{isBn ? `পাস নম্বর: ${n(quiz.pass_percent)}%` : `Pass mark: ${quiz.pass_percent}%`}</small></span>
+                    <ArrowRight size={16} aria-hidden />
+                  </button>
+                ))}
+              </div>
+            )}
             {quizQueued && (
               <div className="rv-feedback ok" data-testid="quiz-queued">
                 <CheckCircle2 size={18} />
                 <div>
-                  <b>{lang === 'bn' ? 'উত্তর এই ডিভাইসে সংরক্ষিত হয়েছে' : 'Answers saved on this device'}</b>
+                  <b>{isBn ? 'উত্তর এই ডিভাইসে সংরক্ষিত হয়েছে' : 'Answers saved on this device'}</b>
                   <p>{userId
-                    ? (lang === 'bn' ? 'ইন্টারনেট ফিরলে সার্ভার উত্তর যাচাই করবে, XP দেবে আর ভুল প্রশ্নগুলো রিভিশনে যোগ করবে।' : 'When you are back online the server grades it, awards XP and adds missed questions to Review.')
-                    : (lang === 'bn' ? 'সাইন ইন করে অনলাইনে এলে ফলাফল তোমার অ্যাকাউন্টে যোগ হবে।' : 'Sign in while online to add the result to your account.')}</p>
-                  <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizQueued(false); setQuizQuestions([]) }}>{lang === 'bn' ? 'অন্য কুইজ' : 'Another quiz'}</button>
+                    ? (isBn ? 'ইন্টারনেট ফিরলে সার্ভার উত্তর যাচাই করবে, XP দেবে আর ভুল প্রশ্নগুলো রিভিশনে যোগ করবে।' : 'When you are back online the server grades it, awards XP and adds missed questions to Review.')
+                    : (isBn ? 'সাইন ইন করে অনলাইনে এলে ফলাফল তোমার অ্যাকাউন্টে যোগ হবে।' : 'Sign in while online to add the result to your account.')}</p>
+                  <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizQueued(false); setQuizQuestions([]) }}>{isBn ? 'অন্য কুইজ' : 'Another quiz'}</button>
                 </div>
               </div>
             )}
             {selectedQuiz && !quizResult && !quizQueued && !quizLoading && quizQuestions.map((question, index) => (
-              <fieldset key={question.id} style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 12, margin: '12px 0' }}>
-                <legend style={{ padding: '0 6px', fontWeight: 700 }}>{index + 1}. {question.prompt_bn}</legend>
-                <div style={{ display: 'grid', gap: 8 }}>
+              <fieldset key={question.id} className="quiz-q">
+                <legend>{n(index + 1)}. {question.prompt_bn}</legend>
+                <div className="quiz-options">
                   {question.options.map(option => (
-                    <label key={option.id} className="task-row" style={{ cursor: 'pointer', alignItems: 'flex-start' }}>
+                    <label key={option.id} className={`quiz-opt ${quizAnswers[question.id] === option.id ? 'on' : ''}`}>
                       <input type="radio" name={question.id} value={option.id} checked={quizAnswers[question.id] === option.id}
                         onChange={() => setQuizAnswers(old => ({ ...old, [question.id]: option.id }))} />
-                      <span className="task-label">{option.id}. {option.text_bn}</span>
+                      <span>{option.text_bn}</span>
                     </label>
                   ))}
                 </div>
@@ -1124,68 +1220,56 @@ export default function App() {
             ))}
             {selectedQuiz && !quizResult && !quizQueued && !quizLoading && quizQuestions.length > 0 && (
               <button className="auth-submit" data-testid="quiz-submit" disabled={quizSubmitting} onClick={() => { void submitQuiz() }}>
-                {quizSubmitting ? (lang === 'bn' ? 'জমা হচ্ছে…' : 'Submitting…') : (lang === 'bn' ? 'উত্তর জমা দিন' : 'Submit answers')}
+                {quizSubmitting ? (isBn ? 'জমা হচ্ছে…' : 'Submitting…') : (isBn ? `উত্তর জমা দাও (${n(Object.keys(quizAnswers).length)}/${n(quizQuestions.length)})` : `Submit (${Object.keys(quizAnswers).length}/${quizQuestions.length})`)}
               </button>
             )}
             {quizResult && (
               <div>
-                <h3>{lang === 'bn' ? `আপনার স্কোর: ${quizResult.score_percent}%` : `Your score: ${quizResult.score_percent}%`}</h3>
-                <p className="ai-hint">{lang === 'bn' ? `${quizResult.total_count}টির মধ্যে ${quizResult.correct_count}টি সঠিক। ${quizResult.passed ? 'অভিনন্দন, পাস করেছেন!' : 'আরও অনুশীলন করুন।'}` : `${quizResult.correct_count} of ${quizResult.total_count} correct. ${quizResult.passed ? 'Passed!' : 'Keep practicing.'}`}</p>
+                <div className={`score-hero ${quizResult.passed ? 'pass' : ''}`}>
+                  <strong>{n(quizResult.score_percent)}%</strong>
+                  <span>{isBn ? `${n(quizResult.total_count)}টির মধ্যে ${n(quizResult.correct_count)}টি সঠিক · ${quizResult.passed ? 'পাস করেছ!' : 'আরেকবার চেষ্টা করো'}` : `${quizResult.correct_count} of ${quizResult.total_count} correct · ${quizResult.passed ? 'Passed!' : 'Try again'}`}</span>
+                </div>
                 {quizResult.review.map((item, index) => {
                   const question = quizQuestions.find(row => row.id === item.question_id)
                   const correct = question?.options.find(option => option.id === item.correct_option_id)
-                  return <div key={item.question_id} className="ai-answer" style={{ margin: '10px 0', lineHeight: 1.6 }}>
-                    <b>{index + 1}. {question?.prompt_bn}</b>
-                    <p>{item.is_correct ? '✓ ' : '✗ '}{lang === 'bn' ? 'সঠিক উত্তর: ' : 'Correct answer: '}{item.correct_option_id}. {correct?.text_bn}</p>
-                    <p>{item.explanation_bn}</p>
+                  return <div key={item.question_id} className={`quiz-review ${item.is_correct ? 'ok' : 'bad'}`}>
+                    <b>{n(index + 1)}. {question?.prompt_bn}</b>
+                    <p>{item.is_correct ? '✓ ' : '✗ '}{isBn ? 'সঠিক উত্তর: ' : 'Correct answer: '}{correct?.text_bn}</p>
+                    <p className="muted">{item.explanation_bn}</p>
                   </div>
                 })}
-                <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizResult(null); setQuizQuestions([]); setQuizError('') }}>{lang === 'bn' ? 'অন্য কুইজ বেছে নিন' : 'Choose another quiz'}</button>
+                <button className="auth-submit" onClick={() => { setSelectedQuiz(null); setQuizResult(null); setQuizQuestions([]); setQuizError('') }}>{isBn ? 'অন্য কুইজ বেছে নাও' : 'Choose another quiz'}</button>
               </div>
             )}
-            {!userId && online && selectedQuiz && !quizResult && !quizQueued && <p className="ai-hint">{lang === 'bn' ? 'ফলাফল সংরক্ষণ করতে সাইন ইন করতে হবে।' : 'Sign in to save your result.'}</p>}
+            {!userId && online && selectedQuiz && !quizResult && !quizQueued && <p className="ai-hint">{isBn ? 'ফলাফল অ্যাকাউন্টে রাখতে সাইন ইন করো।' : 'Sign in to save your result.'}</p>}
           </section>
         </div>
       )}
 
       {aiOpen && (
         <div className="ai-overlay" onClick={() => setAiOpen(false)}>
-          <div className="ai-sheet" onClick={e => e.stopPropagation()}>
+          <section className="ai-sheet" role="dialog" aria-modal="true" aria-labelledby="ai-title" onClick={e => e.stopPropagation()}>
             <div className="ai-head">
               <Bot size={20} />
-              <b>{t.aiTutor}</b>
-              <button onClick={() => setAiOpen(false)} aria-label="Close"><X size={18} /></button>
+              <b id="ai-title">{t.aiTutor}</b>
+              <button onClick={() => setAiOpen(false)} aria-label={isBn ? 'বন্ধ করো' : 'Close'}><X size={18} /></button>
             </div>
             <p className="ai-hint">{selectedLesson
-              ? (lang === 'bn' ? `প্রসঙ্গ: ${selectedLesson.title_bn}` : `Context: ${selectedLesson.title_bn}`)
-              : (lang === 'bn' ? 'NCTB পাঠ্যক্রম অনুযায়ী বাংলায় ধাপে ধাপে উত্তর · দিনে ১০টি প্রশ্ন' : 'Step-by-step answers aligned with the NCTB curriculum · 10 questions/day')}</p>
-            {aiAnswer && (
-              <div className="ai-answer" style={{
-                background: 'var(--line)',
-                borderRadius: 12,
-                padding: 12,
-                marginBottom: 12,
-                fontSize: 14,
-                lineHeight: 1.5,
-                maxHeight: 180,
-                overflow: 'auto'
-              }}>
-                <Markdown source={aiAnswer} />
-              </div>
-            )}
-            <div className="ai-input-row">
-              <input
-                value={aiQ}
-                onChange={e => setAiQ(e.target.value)}
-                placeholder={t.aiPlaceholder}
-                onKeyDown={e => e.key === 'Enter' && askAI()}
-                disabled={aiLoading}
-              />
-              <button onClick={askAI} disabled={aiLoading || !aiQ.trim()}>
-                {aiLoading ? '...' : <ArrowRight size={18} />}
+              ? (isBn ? `প্রসঙ্গ: ${selectedLesson.title_bn}` : `Context: ${selectedLesson.title_bn}`)
+              : (isBn ? 'NCTB পাঠ্যক্রম অনুযায়ী বাংলায় ধাপে ধাপে উত্তর · দিনে ১০টি প্রশ্ন ফ্রি' : 'Step-by-step answers aligned with the NCTB curriculum · 10 free questions a day')}</p>
+            {aiLoading && <Skeleton lines={4} label={isBn ? 'AI ভাবছে' : 'AI is thinking'} />}
+            {aiError && <p className="friendly-error" role="alert">{aiError}</p>}
+            {aiAnswer && <div className="ai-answer"><Markdown source={aiAnswer} /></div>}
+            <p className="disclaimer">{isBn ? 'AI ভুল করতে পারে — পাঠ্যবই ও শিক্ষকের সাথে মিলিয়ে নাও।' : 'AI can make mistakes — check with your textbook and teacher.'} <button className="text-link" onClick={() => { setAiOpen(false); go('legal', 'ai') }}>{isBn ? 'বিস্তারিত' : 'Details'}</button></p>
+            <form className="ai-input-row" onSubmit={e => { e.preventDefault(); void askAI() }}>
+              <textarea value={aiQ} onChange={e => setAiQ(e.target.value)} placeholder={t.aiPlaceholder} maxLength={2000} rows={2}
+                aria-label={t.aiPlaceholder} disabled={aiLoading}
+                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void askAI() } }} />
+              <button type="submit" disabled={aiLoading || !aiQ.trim()} aria-label={t.send}>
+                {aiLoading ? <span className="spinner" aria-hidden /> : <ArrowRight size={18} />}
               </button>
-            </div>
-          </div>
+            </form>
+          </section>
         </div>
       )}
 
@@ -1193,8 +1277,8 @@ export default function App() {
       {notice && (
         <div className="toast" role="status">
           <CheckCircle2 size={16} />
-          {notice}
-          <button onClick={() => setNotice('')} aria-label="Dismiss"><X size={14} /></button>
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} aria-label={isBn ? 'বন্ধ করো' : 'Dismiss'}><X size={14} /></button>
         </div>
       )}
     </div>
@@ -1211,32 +1295,25 @@ function CourseCard({
   onStart: () => void
   t: typeof bn
 }) {
+  const isBn = lang === 'bn'
   return (
-    <article className="course-card glass" data-testid={`course-${course.slug}`}>
+    <article className="course-card" data-testid={`course-${course.slug}`}>
       <div className={`course-art ${course.color}`}>
         <span className="course-subject">{course.subject}</span>
-        <span className="course-symbol">{course.icon}</span>
-        <button className={`save-btn ${saved ? 'saved' : ''}`} onClick={onSave} aria-label="Save">
+        <span className="course-symbol" aria-hidden>{course.icon}</span>
+        <button className={`save-btn ${saved ? 'saved' : ''}`} onClick={onSave} aria-label={saved ? (isBn ? 'সংরক্ষণ বাদ দাও' : 'Remove bookmark') : (isBn ? 'সংরক্ষণ করো' : 'Bookmark')} aria-pressed={saved}>
           <Bookmark size={16} fill={saved ? 'currentColor' : 'none'} />
         </button>
       </div>
       <div className="course-body">
         <div className="course-meta">
-          <span>{course.grade}</span>·
-          <span>{course.lessons} {lang === 'bn' ? 'পাঠ' : 'lessons'}</span>
+          <span>{course.grade}</span><span aria-hidden>·</span>
+          <span>{num(lang, course.lessons)} {isBn ? 'পাঠ' : 'lessons'}</span>
         </div>
         <h3>{course.title}</h3>
         <div className="course-progress-row">
-          <span>{course.progress}%</span>
-        </div>
-        <div className="progress-track">
-          <div
-            className={`progress-fill ${
-              course.color === 'green' ? 'green-fill' :
-              course.color === 'orange' ? 'orange-fill' : 'purple-fill'
-            }`}
-            style={{ width: `${course.progress}%` }}
-          />
+          <div className="progress-track"><div className="progress-fill" style={{ width: `${course.progress}%` }} /></div>
+          <span>{num(lang, course.progress)}%</span>
         </div>
         <button className="course-cta" data-testid="course-cta" onClick={onStart}>
           {course.progress > 0 ? t.resume : t.start}

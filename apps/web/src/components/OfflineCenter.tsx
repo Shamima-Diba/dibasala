@@ -7,10 +7,12 @@ import { ArrowDownToLine, CheckCircle2, RefreshCw, Trash2, UploadCloud, WifiOff,
 import { checkForUpdates, downloadBundle, listBundles, removeBundle, type StoredBundle } from '../lib/bundles'
 import { discard, listOutbox, subscribe, type OutboxItem } from '../lib/outbox'
 import { persistent, requestPersistentStorage, storageEstimate } from '../lib/offlineDb'
+import { bnDigits, friendlyError, num } from '../lib/i18n'
 
 export type OfflineCourse = { slug: string; title: string; lessons: number }
 
-const fmtBytes = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
+const fmtBytesRaw = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
+const fmtBytes = (n: number, bn = true) => (bn ? bnDigits(fmtBytesRaw(n)) : fmtBytesRaw(n))
 
 export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBundlesChanged }: {
   lang: 'bn' | 'en'
@@ -50,7 +52,7 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
       const msg = e instanceof Error ? e.message : String(e)
       setError(msg === 'QUOTA_EXCEEDED'
         ? (bn ? 'ডিভাইসে জায়গা নেই। কিছু কোর্স মুছে আবার চেষ্টা করো।' : 'Device storage is full. Remove a course and try again.')
-        : (bn ? `ডাউনলোড হয়নি: ${msg}` : `Download failed: ${msg}`))
+        : friendlyError(e, lang))
     } finally { setBusy(null) }
   }
   const remove = async (slug: string) => {
@@ -76,8 +78,8 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
       <div className="oc-status glass">
         <span className={`oc-dot ${online ? 'on' : 'off'}`} />
         <b>{online ? (bn ? 'অনলাইন' : 'Online') : (bn ? 'অফলাইন' : 'Offline')}</b>
-        <span>{bn ? `${bundles.length}টি কোর্স ডাউনলোড · ${fmtBytes(totalBytes)}` : `${bundles.length} downloaded · ${fmtBytes(totalBytes)}`}</span>
-        {usage && usage.quota > 0 && <span className="oc-muted">{bn ? 'ডিভাইস স্টোরেজ' : 'Device storage'}: {fmtBytes(usage.usage)} / {fmtBytes(usage.quota)}</span>}
+        <span>{bn ? `${num(lang, bundles.length)}টি কোর্স ডাউনলোড · ${fmtBytes(totalBytes, bn)}` : `${bundles.length} downloaded · ${fmtBytes(totalBytes, bn)}`}</span>
+        {usage && usage.quota > 0 && <span className="oc-muted">{bn ? 'ডিভাইস স্টোরেজ' : 'Device storage'}: {fmtBytes(usage.usage, bn)} / {fmtBytes(usage.quota, bn)}</span>}
         {!persistent && <span className="oc-warn"><AlertTriangle size={14} />{bn ? 'এই ব্রাউজারে অফলাইন সেভ স্থায়ী নয়' : 'This browser cannot keep offline data'}</span>}
       </div>
 
@@ -92,8 +94,8 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
               <div className="mini-info">
                 <b>{c.title}</b>
                 <span>{b
-                  ? (bn ? `ডাউনলোড হয়েছে · ${b.lessons.length}টি পাঠ · ${b.quizzes.length}টি কুইজ · ${fmtBytes(b.bytes)}` : `Downloaded · ${b.lessons.length} lessons · ${b.quizzes.length} quizzes · ${fmtBytes(b.bytes)}`)
-                  : (bn ? `${c.lessons}টি পাঠ · ডাউনলোড হয়নি` : `${c.lessons} lessons · not downloaded`)}</span>
+                  ? (bn ? `ডাউনলোড হয়েছে · ${num(lang, b.lessons.length)}টি পাঠ · ${num(lang, b.quizzes.length)}টি কুইজ · ${fmtBytes(b.bytes, bn)}` : `Downloaded · ${b.lessons.length} lessons · ${b.quizzes.length} quizzes · ${fmtBytes(b.bytes, bn)}`)
+                  : (bn ? `${num(lang, c.lessons)}টি পাঠ · ডাউনলোড হয়নি` : `${c.lessons} lessons · not downloaded`)}</span>
               </div>
               {b && !isStale && <CheckCircle2 size={18} className="oc-ok" aria-label="downloaded" data-testid="bundle-ready" />}
               {(!b || isStale) && (
@@ -109,7 +111,7 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
             </div>
           )
         })}
-        {!courses.length && <div className="empty-state"><WifiOff size={22} /><strong>{bn ? 'কোর্স তালিকা পেতে একবার অনলাইনে আসো।' : 'Go online once to load the course list.'}</strong></div>}
+        {!courses.length && <div className="empty-state"><WifiOff size={22} /><strong>{bn ? 'কোর্স তালিকা পেতে একবার অনলাইনে এসো।' : 'Go online once to load the course list.'}</strong></div>}
       </div>
 
       <div className="section-heading" style={{ marginTop: 22 }}>
@@ -128,7 +130,7 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
           <div key={i.id} className="oc-row glass">
             <div className="mini-info">
               <b>{i.kind === 'quiz_attempt' ? (bn ? 'কুইজের উত্তর' : 'Quiz answers') : (bn ? 'পাঠ সম্পন্ন' : 'Lesson completed')}</b>
-              <span>{new Date(i.created_at).toLocaleString(bn ? 'bn-BD' : 'en-GB')}{i.attempts ? ` · ${bn ? 'চেষ্টা' : 'tries'} ${i.attempts}` : ''}</span>
+              <span>{new Date(i.created_at).toLocaleString(bn ? 'bn-BD' : 'en-GB')}{i.attempts ? ` · ${bn ? 'চেষ্টা' : 'tries'} ${num(lang, i.attempts)}` : ''}</span>
             </div>
           </div>
         ))}
@@ -136,7 +138,7 @@ export function OfflineCenter({ lang, online, courses, userId, onSyncNow, onBund
           <div key={i.id} className="oc-row glass oc-dead">
             <div className="mini-info">
               <b>{bn ? 'সিঙ্ক করা যায়নি' : 'Could not sync'}</b>
-              <span>{i.last_error}</span>
+              <span>{bn ? 'সার্ভার এই কাজটি গ্রহণ করেনি (হয়তো কুইজটি বদলেছে)। বাদ দিয়ে আবার করো।' : 'The server did not accept this item (the quiz may have changed). Dismiss and redo it.'}</span>
             </div>
             <button className="oc-btn ghost" onClick={() => { void discard(i.id) }}>{bn ? 'বাদ দাও' : 'Dismiss'}</button>
           </div>

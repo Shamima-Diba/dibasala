@@ -40,6 +40,17 @@ SQL acceptance: `supabase/tests/dibashala_tokens_research.sql` → `ALL DIBASHAL
 Details: [`docs/CURRICULUM_SOURCES.md`](docs/CURRICULUM_SOURCES.md) · [`docs/AUTOPILOT.md`](docs/AUTOPILOT.md).
 SQL acceptance: `supabase/tests/curriculum_admission_autopilot.sql` → `ALL CURRICULUM/ADMISSION/AUTOPILOT TESTS PASSED`.
 
+## Store-ready release 1.0 (new)
+
+- **সৃজনশীল প্রশ্ন (CQ):** ক-খ-গ-ঘ অনুশীলন, বোর্ডের মতো পয়েন্ট মিলিয়ে নিজে নম্বর দেওয়া (SSC-র ৫০–৭০% নম্বর CQ-তে)
+- **নতুন মোবাইল UI:** নিচে ট্যাব বার, ৪৪px টাচ টার্গেট, ডার্ক মোড, বাংলা অঙ্ক, লোডিং স্কেলেটন, বন্ধুসুলভ বাংলা ত্রুটি বার্তা
+- **প্রোফাইল ও তথ্যের অধিকার:** নাম/শ্রেণি/ভাষা, ডেটা ডাউনলোড (JSON), AI ইতিহাস মোছা, অ্যাপের ভেতর থেকেই অ্যাকাউন্ট মোছা
+- **আইনি পাতা (বাংলা + English):** [/privacy](https://dibasala.vercel.app/privacy) · [/terms](https://dibasala.vercel.app/terms) · [/delete-account](https://dibasala.vercel.app/delete-account) · [/ai-disclaimer](https://dibasala.vercel.app/ai-disclaimer) · [/offline](https://dibasala.vercel.app/offline) · [/about](https://dibasala.vercel.app/about)
+- **শিক্ষক রিভিউ কিউ:** এক ট্যাপে অনুমোদন/বাতিল, ৫ সেকেন্ডের "ফিরিয়ে নাও"
+
+Docs: [`docs/GAP_ANALYSIS.md`](docs/GAP_ANALYSIS.md) · [`docs/STORE_LISTING.md`](docs/STORE_LISTING.md) · [`docs/TEACHER_ROLE.md`](docs/TEACHER_ROLE.md) · proof screenshots [`docs/proof/mobile-360/`](docs/proof/mobile-360/).
+SQL acceptance: `supabase/tests/store_ready_account_rights_cq.sql`.
+
 ## Commands (apps/web)
 
 ```bash
@@ -47,6 +58,7 @@ npm ci
 npm test            # Vitest unit tests
 npm run build       # tsc + Vite + service worker
 E2E_EMAIL=... E2E_PASSWORD=... npm run test:e2e   # live offline journey
+npx playwright test e2e/mobile-audit.spec.ts       # 360×800 slow-3G audit + screenshots
 npm run cap:sync    # build + sync into the Android project (after `npx cap add android`)
 ```
 
@@ -60,13 +72,13 @@ Database acceptance tests: run `supabase/tests/phase1_offline_srs_rls.sql` (self
 
 ## Folder map
 
-- `apps/web/` — React + TypeScript + Vite responsive Bangla-first learner dashboard; Supabase client/AI helper scaffolding; Vercel/Netlify SPA config.
+- `apps/web/` — React + TypeScript + Vite responsive Bangla-first learner dashboard; Supabase client and AI helpers; Vercel config (`apps/web/vercel.json`).
 - `supabase/migrations/` — learner profile, course, lesson, progress, bookmark, AI daily quota schema with RLS starter policies.
 - `supabase/functions/ai-tutor/` — authenticated Gemini Edge Function; request validation, exact-origin allowlist, per-user daily quota, provider timeout and sanitized errors.
-- `source-repos/` — all four source snapshots retained for audit/reference; `.git` history omitted.
+- ~~`source-repos/`~~ — the four original snapshots were removed in release 1.0 (they were reference-only and never built); they remain in git history before that commit.
 - `docs/FINAL_AUDIT_BN.md` — evidence-based source comparison, SHA evidence, risk decisions, test status.
 - `docs/ARCHITECTURE_AND_SECRET_POLICY_BN.md` — Supabase/Vault/Edge Function/Gemini/Gmail credential design.
-- `docs/DEPLOYMENT_PLAN_BN.md` — Vercel/Netlify and Supabase rollout sequence.
+- `docs/DEPLOYMENT_PLAN_BN.md` — Vercel and Supabase rollout sequence.
 
 ## Run frontend
 

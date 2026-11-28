@@ -13,7 +13,9 @@ const EMAIL = process.env.E2E_EMAIL ?? ''
 const PASSWORD = process.env.E2E_PASSWORD ?? ''
 const COURSE = 'force-and-motion'
 
-const xpOf = async (page: Page) => Number((await page.getByTestId('stat-xp').textContent())?.replace(/\D/g, '') || 0)
+// The stat renders Bangla digits in bn mode; map ০-৯ → 0-9 before parsing.
+const toAscii = (s: string) => s.replace(/[০-৯]/g, d => String('০১২৩৪৫৬৭৮৯'.indexOf(d)))
+const xpOf = async (page: Page) => Number(toAscii((await page.getByTestId('stat-xp').textContent()) ?? '').replace(/\D/g, '') || 0)
 
 async function goTab(page: Page, id: string) {
   const menu = page.getByTestId('menu')
@@ -72,7 +74,7 @@ test('offline download → study → quiz → sync → XP and review cards', asy
   await page.getByTestId('quiz-submit').click()
   await expect(page.getByTestId('quiz-queued')).toBeVisible()
   await page.locator('.ai-sheet .ai-head button').click()
-  await expect(page.getByTestId('offline-banner')).toContainText('2')
+  await expect(page.getByTestId('offline-banner')).toContainText(/[2২]/)
 
   // 5. Reconnect: the outbox flushes automatically and the server grades it.
   await context.setOffline(false)

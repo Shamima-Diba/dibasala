@@ -2,7 +2,7 @@
 
 ## প্রস্তাবিত topology
 
-- **Frontend:** `apps/web` — React + TypeScript + Vite; Vercel বা Netlify static hosting। প্রথম পর্যায়ে যেকোনো একটিকে বেছে নিন; একইসঙ্গে দুটিতে deploy করার প্রয়োজন নেই।
+- **Frontend:** `apps/web` — React + TypeScript + Vite; Vercel static hosting (`apps/web/vercel.json`)।
 - **Identity/data/storage:** Supabase Auth + PostgreSQL + RLS; প্রয়োজন হলে Supabase Storage-এ public learning assets।
 - **AI:** browser → authenticated Supabase Edge Function `ai-tutor` → Gemini API. Gemini key কখনো browser bundle-এ যায় না।
 - **Gmail:** Gmail account-কে Gemini API key-এর সমতুল্য ভাববেন না। Gemini API এবং Gmail API পৃথক service/permission/billing path। Gmail দরকার হলে use case নির্দিষ্ট করে OAuth consent + minimum scopes + refresh-token handling আলাদা করে design করুন।
