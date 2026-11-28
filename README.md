@@ -23,6 +23,23 @@ Live: https://dibasala.vercel.app · Plan, architecture & proof: [`docs/MASTER_P
 বিস্তারিত পরিকল্পনা, খরচের মডেল ও প্রমাণ: [`docs/DIBASHALA_ENGLISH_PLAN.md`](docs/DIBASHALA_ENGLISH_PLAN.md).
 SQL acceptance: `supabase/tests/dibashala_tokens_research.sql` → `ALL DIBASHALA CHECKS PASSED`.
 
+## Unified curriculum, free research, admission prep and autopilot (new)
+
+- **সিলেবাস ম্যাপ:** NCTB অধ্যায়ের সাথে Wikipedia/PhET লিংক এবং অধ্যায়ভিত্তিক দক্ষতা ব্যাজ (০–৪)। SSC ২০২৭ পূর্ণ সিলেবাস
+- **গবেষণা:** DOAJ ও Creative Commons Crossref থেকে বিনামূল্যের পেপার খোঁজা (সরাসরি ফোন থেকে, সার্ভার খরচ নেই)। সাথে বাংলায় ব্যাখ্যা, APA রেফারেন্স, ১৭টি ফ্রি প্ল্যাটফর্ম আর গবেষণার নিয়ম
+- **ভর্তি প্রস্তুতি:**
+  - ঢাবি, মেডিকেল, বুয়েট ও গুচ্ছের উৎসসহ নিয়ম, কাউন্টডাউন ও জিপিএ যোগ্যতা যাচাই
+  - সময় ধরা নেগেটিভ-মার্কিং মক টেস্ট, অগ্রগতি ও কৌশল
+  - শিক্ষক রিভিউ কিউ
+- **Autopilot:**
+  - প্রতিদিন AI মডেল বাছাই ও লিংক যাচাই
+  - AI প্রশ্নের খসড়া, যা শিক্ষক অনুমোদন ছাড়া প্রকাশ হয় না
+  - স্বাস্থ্য পর্যবেক্ষণ ও GitHub issue
+  - Dependabot প্যাচ আপডেট
+
+Details: [`docs/CURRICULUM_SOURCES.md`](docs/CURRICULUM_SOURCES.md) · [`docs/AUTOPILOT.md`](docs/AUTOPILOT.md).
+SQL acceptance: `supabase/tests/curriculum_admission_autopilot.sql` → `ALL CURRICULUM/ADMISSION/AUTOPILOT TESTS PASSED`.
+
 ## Commands (apps/web)
 
 ```bash

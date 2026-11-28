@@ -19,6 +19,29 @@
  */
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+/**
+ * Model selection (self-healing): autopilot-probed `ai.model.chat` from
+ * app_runtime_config (cached 5 min) -> trimmed GEMINI_MODEL -> fallback.
+ * A 404 (retired model) is retried once on the fallback, so a stale secret
+ * such as "gemini-2.0-flash " can no longer take the tutor down.
+ */
+const FALLBACK_MODEL = Deno.env.get('GEMINI_FALLBACK_MODEL')?.trim() || 'gemini-3.5-flash-lite';
+let modelCache: { at: number; model: string } | null = null;
+async function resolveChatModel(supabaseUrl: string, serviceKey: string): Promise<string> {
+  const env = Deno.env.get('GEMINI_MODEL')?.trim() || '';
+  if (serviceKey && (!modelCache || Date.now() - modelCache.at > 300_000)) {
+    let model = '';
+    try {
+      const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data } = await admin.from('app_runtime_config').select('value').eq('key', 'ai.model.chat').maybeSingle();
+      const m = typeof data?.value?.model === 'string' ? data.value.model.trim() : '';
+      if (/^gemini-[a-z0-9.-]{1,60}$/.test(m)) model = m;
+    } catch { /* fall back to env */ }
+    modelCache = { at: Date.now(), model };
+  }
+  return modelCache?.model || env || FALLBACK_MODEL;
+}
+
 const configuredOrigins = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
   .split(',')
   .map((value) => value.trim())
@@ -134,8 +157,7 @@ Deno.serve(async (request: Request) => {
   const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   // Trim: a trailing space in the GEMINI_MODEL secret makes Google reject the model name.
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
-  const model = Deno.env.get('GEMINI_MODEL')?.trim();
-  if (!supabaseUrl || !publishableKey || !geminiApiKey || !model) {
+  if (!supabaseUrl || !publishableKey || !geminiApiKey) {
     return jsonResponse({ error: 'AI service is not configured' }, 503, cors);
   }
 
@@ -172,9 +194,10 @@ Deno.serve(async (request: Request) => {
     ? `<পাঠের তথ্য>\n${lessonContext}\n</পাঠের তথ্য>\n\nশিক্ষার্থীর প্রশ্ন: ${question.trim()}`
     : `শিক্ষার্থীর প্রশ্ন: ${question.trim()}`;
 
+  const model = await resolveChatModel(supabaseUrl, serviceKey);
   let answer: string;
   try {
-    const aiResponse = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    const callModel = (m: string) => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiApiKey },
       body: JSON.stringify({
@@ -190,6 +213,12 @@ Deno.serve(async (request: Request) => {
       }),
       signal: AbortSignal.timeout(20000),
     });
+    let aiResponse = await callModel(model);
+    if (aiResponse.status === 404 && model !== FALLBACK_MODEL) {
+      await aiResponse.body?.cancel();
+      console.warn(`model ${model} unavailable; retrying with ${FALLBACK_MODEL}`);
+      aiResponse = await callModel(FALLBACK_MODEL);
+    }
     if (!aiResponse.ok) {
       // Never return upstream response bodies or keys to the browser.
       return jsonResponse({ error: aiResponse.status === 429 ? 'AI service is busy; try again later' : 'AI provider request failed' }, aiResponse.status === 429 ? 429 : 502, cors);

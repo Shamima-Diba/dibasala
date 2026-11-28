@@ -86,3 +86,8 @@
 .ai-sheet{max-height:calc(100dvh - 24px);max-height:calc(100vh - 24px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
 @supports (height:100dvh){.ai-sheet{max-height:calc(100dvh - 24px)}}
 .ai-sheet .ai-head{position:sticky;top:-20px;z-index:2;background:var(--surface,#fff);padding-top:4px}
+.cm-links{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.cm-links a{font-size:11px;border:1px solid #e4defe;border-radius:6px;padding:2px 6px;color:#5a4bb5;display:inline-flex;gap:3px;align-items:center}
+.cm-mastery{font-size:10px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:6px;background:#eef0f6;color:#5c6277}
+.cm-mastery.l3{background:#e7f8ef;color:#1f7a4d}.cm-mastery.l4{background:#1f7a4d;color:#fff}.cm-mastery.l1,.cm-mastery.l2{background:#eef5ff;color:#3d4fb8}
+.cm-note{display:block;font-size:11px;color:#8a5a00;margin-top:3px}
