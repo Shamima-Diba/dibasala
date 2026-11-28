@@ -1,0 +1,97 @@
+name: android
+
+# Builds the DIBASALA Android app from the same production web bundle.
+# - Always: debug APK (installable for field testing / sideloading).
+# - When signing secrets exist: signed release AAB (Play Store) + APK.
+#   Required secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths: ['apps/web/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install
+        run: npm ci
+      - name: Build web bundle
+        run: npm run build
+      - name: Generate native project and sync assets
+        run: |
+          npx cap add android
+          npx cap sync android
+      - name: Brand icons + version
+        run: |
+          set -e
+          RES=android/app/src/main/res
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp public/icons/icon-512.png "$RES/mipmap-$d/ic_launcher.png"
+            cp public/icons/icon-512.png "$RES/mipmap-$d/ic_launcher_round.png"
+            cp public/icons/maskable-512.png "$RES/mipmap-$d/ic_launcher_foreground.png"
+          done
+          CODE=${{ github.run_number }}
+          sed -i "s/versionCode 1/versionCode $CODE/" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"0.2.$CODE\"/" android/app/build.gradle
+      - name: Debug APK
+        working-directory: apps/web/android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dibasala-debug-apk
+          path: apps/web/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+      - name: Signed release AAB + APK
+        if: env.HAS_KEYSTORE == 'true'
+        working-directory: apps/web/android
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          ./gradlew --no-daemon bundleRelease assembleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.jks" \
+            -Pandroid.injected.signing.store.password="$KS_PASS" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASS"
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          name: dibasala-release
+          path: |
+            apps/web/android/app/build/outputs/bundle/release/*.aab
+            apps/web/android/app/build/outputs/apk/release/*.apk
+          retention-days: 30

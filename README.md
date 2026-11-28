@@ -1,4 +1,32 @@
-# BanglaLearn — Unified EdTech Starter
+# DIBASALA — অফলাইন-ফার্স্ট NCTB লার্নিং অ্যাপ
+
+Live: https://dibasala.vercel.app · Plan, architecture & proof: [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md)
+
+ইন্টারনেট না থাকলেও পড়া, কুইজ আর রিভিশন চলবে — নেট ফিরলে সব নিজে থেকেই সিঙ্ক হবে।
+
+## Phase 1 (live)
+
+- কোর্স ডাউনলোড করে অফলাইনে পড়া (IndexedDB bundle, উত্তর-কী ছাড়া)
+- অফলাইন কুইজ → outbox → সার্ভারে গ্রেডিং (idempotent, প্রতারণা-রোধী)
+- ভুল প্রশ্ন থেকে স্মার্ট রিভিশন (Leitner, ১/৩/৭/১৬/৩৫ দিন)
+- NCTB ২০২৬ সিলেবাস ম্যাপ (৮ বিষয়, ৫১ অধ্যায়), XP ও স্ট্রিক
+- পাঠ-ভিত্তিক AI টিউটর (বাংলা গার্ডরেইল), PWA ইনস্টল, Android APK/AAB পাইপলাইন
+
+## Commands (apps/web)
+
+```bash
+npm ci
+npm test            # Vitest unit tests
+npm run build       # tsc + Vite + service worker
+E2E_EMAIL=... E2E_PASSWORD=... npm run test:e2e   # live offline journey
+npm run cap:sync    # build + sync into the Android project (after `npx cap add android`)
+```
+
+Database acceptance tests: run `supabase/tests/phase1_offline_srs_rls.sql` (self-asserting, rolls back) — expect `ALL PHASE 1 CHECKS PASSED`.
+
+---
+
+## Earlier starter notes
 
 একটি mobile-first Bangla learning UI + Supabase backend starter। এটি চারটি source repository-এর audit-ভিত্তিক বাছাই করা architecture, UI/UX prototype, starter database schema এবং authenticated Gemini Edge Function এক জায়গায় রাখে। **এটি এখনো production-ready LMS নয়।**
 
@@ -43,4 +71,4 @@ Do not run these against production. The SQL and function are starters and requi
 
 ## Verification status
 
-The source archive and hash comparison were inspected. Build, dependency install, migration apply, Edge Function runtime, RLS adversarial tests and deploy are **UNVERIFIED** in this environment. A prior npm dependency installation timed out. Do not claim build passes or deploy this starter until the documented gates pass.
+Superseded — see the proof section in `docs/MASTER_PLAN.md` for verified build, unit, SQL/RLS and live E2E results.
