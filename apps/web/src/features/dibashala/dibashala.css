@@ -1,0 +1,89 @@
+/* dibashala feature styles (lazy chunk). Touch targets >= 44px for low-end phones. */
+.dib h3{font-size:14px;margin:22px 0 10px;display:flex;align-items:center;gap:6px;color:var(--ink,#292e43)}
+.dib button{min-height:40px}
+.dib-tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:16px;padding-bottom:2px}
+.dib-tabs button{display:flex;align-items:center;gap:6px;border:1px solid #e8eaf2;background:#fff;border-radius:11px;padding:9px 14px;color:#5c6277;font-size:13px;font-weight:600;white-space:nowrap}
+.dib-tabs button.active{background:#f0edff;border-color:#d9d0ff;color:#674ee0}
+.dib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.dib-span{grid-column:1/-1;margin:0}
+.dib-card{display:flex;flex-direction:column;gap:5px;text-align:left;border:1px solid #e9ebf2;background:#fff;border-radius:13px;padding:14px;color:#292e43}
+.dib-card:not(.static):hover{border-color:#d9d0ff;box-shadow:0 6px 16px #6e55df12}
+.dib-card b{font-size:14px}.dib-card small{font-size:11px;color:#8a8fa1}
+.dib-chat{background:#fff;border:1px solid #e9ebf2;border-radius:15px;display:flex;flex-direction:column;min-height:420px}
+.dib-chat-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #f0f1f6;flex-wrap:wrap}
+.dib-chat-head b{flex:1;font-size:14px}
+.dib-chat-head select{border:1px solid #e8eaf2;border-radius:8px;padding:6px;background:#fff;font:inherit;font-size:12px}
+.dib-toggle{display:flex;align-items:center;gap:4px;font-size:12px;color:#6c7286}
+.dib-messages{flex:1;overflow-y:auto;max-height:55vh;padding:14px;display:flex;flex-direction:column;gap:10px}
+.dib-msg{max-width:85%;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.55;position:relative}
+.dib-msg p{margin:0}
+.dib-msg.ai{background:#f4f2ff;align-self:flex-start;border-bottom-left-radius:4px;padding-right:36px}
+.dib-msg.me{background:#6c54dd;color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.dib-msg.partial{opacity:.7;font-style:italic}
+.dib-icon{position:absolute;right:6px;top:6px;border:0;background:transparent;color:#6c54dd;min-height:auto!important;padding:4px}
+.dib-correction{margin-top:8px;padding:8px;background:#fff7e8;border-radius:9px;font-size:13px;color:#5a4212}
+.dib-correction s{color:#b4532a}.dib-correction b{color:#1f7a4d}.dib-correction small{display:block;margin-top:4px;color:#6d5b33}
+.dib-words{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.dib-words span{font-size:11px;background:#fff;border:1px solid #e4defe;border-radius:6px;padding:3px 6px;color:#5a4bb5}
+.dib-input{display:flex;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid #f0f1f6}
+.dib-input input{flex:1;min-width:0;padding:11px 12px;border-radius:11px;border:1px solid #e3e6ef;font:inherit;font-size:14px}
+.dib-input button,.dib-row button,.dib-ask form button,.dib-research form button,.dib-finish button{display:inline-flex;align-items:center;gap:6px;justify-content:center;border:0;border-radius:11px;background:#6c54dd;color:#fff;padding:9px 13px;font-size:13px;font-weight:600}
+.dib-row button{background:#f0edff;color:#6c54dd}
+.dib button:disabled{opacity:.5;cursor:not-allowed}
+.dib-mic{width:48px;height:48px;border-radius:50%!important;background:#6c54dd!important;color:#fff!important;padding:0!important}
+.dib-mic.on{background:#d9485f!important;animation:dib-pulse 1.2s infinite}
+.dib-mic.big{width:auto;height:auto;border-radius:12px!important;padding:12px 16px!important;margin:10px 0}
+@keyframes dib-pulse{0%,100%{box-shadow:0 0 0 0 #d9485f55}50%{box-shadow:0 0 0 10px #d9485f00}}
+.dib-finish{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-top:1px solid #f0f1f6;flex-wrap:wrap}
+.dib-finish small{color:#7d8296;font-size:12px}
+.dib-error{color:#b3261e;background:#fdecea;border-radius:9px;padding:8px 12px;font-size:13px;margin:8px 14px}
+.dib-award{color:#1f7a4d;background:#e7f8ef;border-radius:9px;padding:8px 12px;font-size:13px;margin:8px 14px}
+.dib-ask form,.dib-research form{display:flex;flex-direction:column;gap:8px}
+.dib-ask textarea,.dib-research textarea{width:100%;padding:12px;border-radius:12px;border:1px solid #e3e6ef;font:inherit;font-size:14px;resize:vertical;background:#fff}
+.dib-ask form button,.dib-research form button{align-self:flex-start}
+.dib-chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.dib-chips button{border:1px solid #e8eaf2;background:#fff;border-radius:9px;padding:7px 10px;font-size:12px;color:#5c6277;text-align:left}
+.dib-answer{background:#fff;border:1px solid #e9ebf2;border-radius:13px;padding:14px;margin-top:12px;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.dib-answer>b{display:block;color:#6c54dd;margin-bottom:6px}
+.dib-sources{font-size:12px;padding-left:20px;margin:10px 0 4px}
+.dib-sources a{color:#4b62c9;display:inline-flex;align-items:center;gap:3px;overflow-wrap:anywhere}
+.dib-row{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:10px 0}
+.dib-sep{width:1px;height:22px;background:#e3e6ef;margin:0 4px}
+.dib-drill{background:#fff;border:1px solid #e9ebf2;border-radius:15px;padding:16px}
+.dib-drill .dib-input{padding:10px 0 0;border:0}
+.dib-target{font-size:18px;font-weight:600;margin:8px 0 2px;color:#292e43}
+.dib-bn{color:#7d8296;font-size:13px;margin:2px 0}
+.dib-score{border-radius:11px;padding:10px 12px;margin-top:10px}
+.dib-score.great{background:#e7f8ef}.dib-score.good{background:#eef5ff}.dib-score.try{background:#fff1e8}
+.dib-score p{margin:6px 0 0;font-size:15px}
+.dib-score .correct{color:#1f7a4d}.dib-score .wrong{color:#b4532a;text-decoration:underline wavy}.dib-score .missed{color:#9aa0b0;text-decoration:line-through}
+.dib-count{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.dib-count>div{background:linear-gradient(135deg,#f4f1ff,#fff);border:1px solid #e8e2ff;border-radius:14px;padding:14px}
+.dib-count strong{display:block;font:800 30px 'Plus Jakarta Sans','Hind Siliguri',sans-serif;color:#5d46d1}
+.dib-count strong.small{font-size:16px;line-height:1.4}
+.dib-count span{font-size:12px;color:#7d8296}
+.dib-phase{background:#fffaf0;border:1px solid #fbe7c0;border-radius:11px;padding:10px 12px;font-size:13px;color:#6b5320;margin:12px 0 0}
+.dib-blueprint{background:#fff;border:1px solid #e9ebf2;border-radius:13px;padding:12px 14px;margin-bottom:10px}
+.dib-blueprint>b{display:block;font-size:13px;margin-bottom:6px}
+.dib-bar{display:grid;grid-template-columns:minmax(120px,1.3fr) 1fr 28px;gap:8px;align-items:center;font-size:12px;padding:3px 0;color:#555b70}
+.dib-bar i{display:block;height:7px;border-radius:5px;background:#8b73ef;max-width:100%}
+.dib-bar em{font-style:normal;font-weight:700;text-align:right}
+.dib-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e9ebf2;border-radius:12px;overflow:hidden;font-size:13px}
+.dib-table td{padding:9px 10px;border-top:1px solid #f0f1f6}
+.dib-table tr.next{background:#f0edff;font-weight:600}
+.dib-wallet{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
+.dib-wallet>div{background:#fff;border:1px solid #e9ebf2;border-radius:14px;padding:14px;color:#6c54dd}
+.dib-wallet strong{display:block;font:800 28px 'Plus Jakarta Sans','Hind Siliguri',sans-serif;color:#292e43;margin:4px 0 2px}
+.dib-wallet strong.small{font-size:18px;text-transform:capitalize}
+.dib-wallet span{display:block;font-size:12px;color:#7d8296;margin-bottom:6px}
+.dib-earn{background:#f7fbf9;border:1px solid #d9f1e5;border-radius:13px;padding:12px 14px;font-size:13px}
+.dib-earn ul{margin:6px 0;padding-left:20px;color:#3d5a4c}.dib-earn small{color:#6b8a7b}
+.dib-research{margin-top:6px}
+.dib-history details{background:#fff;border:1px solid #e9ebf2;border-radius:11px;padding:10px 12px;margin-bottom:8px}
+.dib-history summary{cursor:pointer;font-size:13px;font-weight:600}
+.spin{animation:dib-spin 1s linear infinite}@keyframes dib-spin{to{transform:rotate(360deg)}}
+.is-dark .dib-card,.is-dark .dib-chat,.is-dark .dib-drill,.is-dark .dib-answer,.is-dark .dib-blueprint,.is-dark .dib-table,.is-dark .dib-wallet>div,.is-dark .dib-history details,.is-dark .dib-tabs button,.is-dark .dib-chips button{background:#181c28;border-color:#2a2f3d;color:#e8eaf2}
+.is-dark .dib-msg.ai{background:#232843;color:#e8eaf2}
+.is-dark .dib-target,.is-dark .dib-wallet strong,.is-dark .dib h3{color:#e8eaf2}
+.is-dark .dib-input input,.is-dark .dib-ask textarea,.is-dark .dib-research textarea{background:#11141d;border-color:#2a2f3d;color:#e8eaf2}
+@media(max-width:560px){.dib-msg{max-width:92%}.dib-bar{grid-template-columns:1fr 70px 24px}.dib-messages{max-height:50vh}}

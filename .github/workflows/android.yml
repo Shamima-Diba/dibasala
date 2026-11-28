@@ -54,6 +54,19 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Microphone + speech-recognition manifest entries (dibashala speaking)
+        run: |
+          set -e
+          M=android/app/src/main/AndroidManifest.xml
+          # RECORD_AUDIO is needed by Android's SpeechRecognizer; the <queries>
+          # block lets the app see the recognition service on Android 11+
+          # (package visibility), otherwise available() returns false.
+          grep -q 'android.permission.RECORD_AUDIO' "$M" || \
+            sed -i 's#</manifest>#    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n</manifest>#' "$M"
+          grep -q 'android.speech.RecognitionService' "$M" || \
+            sed -i 's#</manifest>#    <queries>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>\n</manifest>#' "$M"
+          grep -q RECORD_AUDIO "$M" && grep -q RecognitionService "$M"
+          grep -q speech-recognition android/capacitor.settings.gradle
       - name: Brand icons + version
         run: |
           set -e

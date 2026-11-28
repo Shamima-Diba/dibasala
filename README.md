@@ -12,6 +12,17 @@ Live: https://dibasala.vercel.app · Plan, architecture & proof: [`docs/MASTER_P
 - NCTB ২০২৬ সিলেবাস ম্যাপ (৮ বিষয়, ৫১ অধ্যায়), XP ও স্ট্রিক
 - পাঠ-ভিত্তিক AI টিউটর (বাংলা গার্ডরেইল), PWA ইনস্টল, Android APK/AAB পাইপলাইন
 
+## dibashala — বিনামূল্যে ইংরেজি চর্চা + SSC 2027 (new)
+
+- **Speak:** AI-এর সাথে ইংরেজিতে কথা বলা (১০টি পরিস্থিতি), প্রতিটি উত্তরে বাংলায় সংশোধন। STT/TTS ফোনেই চলে
+- **Ask:** ইংরেজি গ্রামার/শব্দ নিয়ে যেকোনো প্রশ্নের তাৎক্ষণিক বাংলা ব্যাখ্যা
+- **Listen:** অফলাইন ডিক্টেশন ড্রিল (A1–B1), শব্দ-ভিত্তিক স্কোর
+- **SSC 2027:** কাউন্টডাউন, অফিসিয়াল রুটিন, মার্ক-ওয়েটেড আজকের ফোকাস, ইংরেজি ২য় পত্র গ্রামার কোর্স
+- **Premium = টাকা নয়, টোকেন:** XP অর্জন করলে টোকেন → Deep Research (সূত্রসহ উত্তর) আনলক
+
+বিস্তারিত পরিকল্পনা, খরচের মডেল ও প্রমাণ: [`docs/DIBASHALA_ENGLISH_PLAN.md`](docs/DIBASHALA_ENGLISH_PLAN.md).
+SQL acceptance: `supabase/tests/dibashala_tokens_research.sql` → `ALL DIBASHALA CHECKS PASSED`.
+
 ## Commands (apps/web)
 
 ```bash

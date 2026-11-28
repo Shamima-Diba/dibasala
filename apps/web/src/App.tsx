@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { supabase } from './lib/supabase'
 import { askAiTutor } from './lib/aiTutor'
@@ -10,9 +10,12 @@ import { OfflineCenter } from './components/OfflineCenter'
 import { ReviewSession } from './components/ReviewSession'
 import { CurriculumMap } from './components/CurriculumMap'
 import { PwaPrompts } from './components/PwaPrompts'
+// dibashala (free English) and earned Premium are lazy chunks: zero cost until opened.
+const DibashalaHub = lazy(() => import('./features/dibashala/DibashalaHub'))
+const PremiumHub = lazy(() => import('./features/dibashala/PremiumHub'))
 import {
   Activity, ArrowDownToLine, ArrowRight, Bell, BookOpen, Bookmark,
-  Bot, Brain, CheckCircle2, Clock3, Compass, GraduationCap, Home, Languages,
+  Bot, Brain, Coins, Mic, CheckCircle2, Clock3, Compass, GraduationCap, Home, Languages,
   Map as MapIcon, Menu, Moon, Play, Search, Sparkles, Sun, Target, TrendingUp, Trophy,
   WifiOff, X
 } from 'lucide-react'
@@ -350,6 +353,8 @@ export default function App() {
     { id: 'learn', label: t.learn, icon: Compass },
     { id: 'library', label: t.library, icon: BookOpen },
     { id: 'progress', label: t.progress, icon: TrendingUp },
+    { id: 'dibashala', label: 'dibashala', icon: Mic },
+    { id: 'premium', label: lang === 'bn' ? 'প্রিমিয়াম' : 'Premium', icon: Coins },
     { id: 'review', label: lang === 'bn' ? 'রিভিশন' : 'Review', icon: Brain },
     { id: 'curriculum', label: lang === 'bn' ? 'সিলেবাস' : 'Syllabus', icon: MapIcon },
     { id: 'offline', label: t.offline, icon: ArrowDownToLine },
@@ -974,6 +979,15 @@ export default function App() {
           {active === 'review' && (
             <ReviewSession lang={lang} userId={userId} online={online} onChanged={() => { void loadSummary() }}
               onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />
+          )}
+          {(active === 'dibashala' || active === 'premium') && (
+            <Suspense fallback={<div className="empty-state"><strong>{lang === 'bn' ? 'লোড হচ্ছে…' : 'Loading…'}</strong></div>}>
+              {active === 'dibashala'
+                ? <DibashalaHub lang={lang} userId={userId} online={online}
+                    onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }}
+                    onOpenCourse={slug => { const course = catalog.find(c => c.slug === slug); if (course) void startCourse(course); else toast(lang === 'bn' ? 'কোর্সটি পেতে ইন্টারনেট সংযোগ দাও।' : 'Connect to the internet to load this course.') }} />
+                : <PremiumHub lang={lang} userId={userId} online={online} onSignIn={() => { setAuthMode('signin'); setAuthOpen(true) }} />}
+            </Suspense>
           )}
           {active === 'curriculum' && (
             <CurriculumMap lang={lang} online={online} onOpenCourse={slug => {
